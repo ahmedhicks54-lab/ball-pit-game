@@ -1,0 +1,16 @@
+# Place files you build or save locally
+*.rbxl
+*.rbxlx
+*.rbxl.lock
+*.rbxlx.lock
+*.rbxm
+*.rbxmx
+
+# Sound files: upload them to Roblox, then paste the ids into src/shared/Sounds.luau.
+# Remove these lines if you want to keep the raw files in Git.
+sounds/*.mp3
+sounds/*.ogg
+sounds/*.wav
+
+.DS_Store
+Thumbs.db

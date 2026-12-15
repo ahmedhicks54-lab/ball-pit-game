@@ -1,0 +1,377 @@
+--!strict
+--[[
+	GameService: the server's rules. The server owns coins, bag contents,
+	upgrades and unlocked levels; the client only *asks*.
+
+	Balls are physics objects on the client (hundreds of them would be too much
+	network traffic). For every pit the server keeps a "generation": how many
+	balls the client should have (ids 1..spawnCount) and which ids were already
+	vacuumed. When the client vacuums a ball it sends its id, and the server
+	checks:
+	  * the level is unlocked and the generation matches,
+	  * the id is real and not already taken,
+	  * the bag has room,
+	  * the player is standing near that pit (within vacuum range),
+	  * the rate is possible for their vacuum (token bucket).
+	Anything rejected is sent back so the client can put the ball back.
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Balance = require(ReplicatedStorage.Shared.Balance)
+local Layout = require(ReplicatedStorage.Shared.Layout)
+local Types = require(ReplicatedStorage.Shared.Types)
+local PlayerData = require(script.Parent.PlayerData)
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local ClientReady = Remotes:WaitForChild("ClientReady") :: RemoteEvent
+local Collect = Remotes:WaitForChild("Collect") :: RemoteEvent
+local CollectRejected = Remotes:WaitForChild("CollectRejected") :: RemoteEvent
+local PlayerStateRemote = Remotes:WaitForChild("PlayerState") :: RemoteEvent
+local LevelStateRemote = Remotes:WaitForChild("LevelState") :: RemoteEvent
+local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
+local Buy = Remotes:WaitForChild("Buy") :: RemoteFunction
+
+local MAX_IDS_PER_BATCH = 60
+local RANGE_SLACK = 14 -- extra studs allowed for lag and character size
+local RATE_SLACK = 1.5 -- how much faster than the vacuum's rate we tolerate
+local DEPOSIT_CHECK_INTERVAL = 0.25
+
+type PitState = {
+	generation: number,
+	spawnCount: number,
+	collected: { [number]: boolean },
+	collectedCount: number,
+	emptied: boolean, -- a refill is on its way
+}
+
+type Session = {
+	player: Player,
+	profile: PlayerData.Profile,
+	pits: { [number]: PitState },
+	tokens: number,
+	lastTokenTime: number,
+	ackSeq: number,
+	clientReady: boolean,
+	started: boolean,
+	lastBuy: number,
+}
+
+local GameService = {}
+
+local sessions: { [Player]: Session } = {}
+
+local function bagCapacity(session: Session): number
+	return Balance.getBag(session.profile.data.bagTier).capacity
+end
+
+local function sendPlayerState(session: Session)
+	local data = session.profile.data
+	local state: Types.PlayerState = {
+		coins = data.coins,
+		bag = data.bag,
+		bagCapacity = bagCapacity(session),
+		vacuumTier = data.vacuumTier,
+		bagTier = data.bagTier,
+		unlockedLevel = data.unlockedLevel,
+		frontierCollected = data.frontierCollected,
+		completed = data.completed,
+		ackSeq = session.ackSeq,
+	}
+	PlayerStateRemote:FireClient(session.player, state)
+end
+
+local function sendPit(session: Session, level: number, refill: boolean)
+	local pit = session.pits[level]
+	local state: Types.LevelState = {
+		level = level,
+		generation = pit.generation,
+		spawnCount = pit.spawnCount - pit.collectedCount,
+		refill = refill,
+	}
+	-- On (re)send we renumber: the client gets ids 1..remaining. Rebuild the
+	-- server side to match so both agree.
+	if pit.collectedCount > 0 then
+		pit.generation += 1
+		state.generation = pit.generation
+		pit.spawnCount = state.spawnCount
+		pit.collected = {}
+		pit.collectedCount = 0
+	end
+	LevelStateRemote:FireClient(session.player, state)
+end
+
+local function newPit(spawnCount: number, generation: number): PitState
+	return { generation = generation, spawnCount = spawnCount, collected = {}, collectedCount = 0, emptied = false }
+end
+
+-- Number of balls vacuumed from the frontier pit, as stored in the save.
+local function frontierPitSize(data: Types.SaveData): number
+	return Balance.Levels[data.unlockedLevel].pitSize
+end
+
+local function setupPits(session: Session)
+	local data = session.profile.data
+	for level = 1, data.unlockedLevel do
+		local pitSize = Balance.Levels[level].pitSize
+		if level == data.unlockedLevel and not data.completed then
+			session.pits[level] = newPit(pitSize - data.frontierCollected, 1)
+		else
+			session.pits[level] = newPit(pitSize, 1)
+		end
+	end
+end
+
+local function startSession(session: Session)
+	if session.started or not session.clientReady then
+		return
+	end
+	session.started = true
+	sendPlayerState(session)
+	for level = 1, session.profile.data.unlockedLevel do
+		sendPit(session, level, false)
+	end
+end
+
+local function refillPit(session: Session, level: number)
+	local pitSize = Balance.Levels[level].pitSize
+	local old = session.pits[level]
+	session.pits[level] = newPit(pitSize, (old and old.generation or 0) + 1)
+	sendPit(session, level, true)
+	Notify:FireClient(session.player, "Refill", level)
+end
+
+local function onPitEmptied(session: Session, level: number)
+	local data = session.profile.data
+	if level == data.unlockedLevel and not data.completed then
+		if level < Balance.LEVEL_COUNT then
+			data.unlockedLevel = level + 1
+			data.frontierCollected = 0
+			session.pits[level + 1] = newPit(Balance.Levels[level + 1].pitSize, 1)
+			Notify:FireClient(session.player, "LevelCleared", level)
+			sendPit(session, level + 1, false)
+		else
+			data.completed = true
+			data.frontierCollected = 0
+			Notify:FireClient(session.player, "GameComplete", level)
+		end
+		task.spawn(PlayerData.save, session.profile, false)
+	end
+	-- Pits you have moved past refill from the pipes.
+	task.delay(1.5, function()
+		if sessions[session.player] == session then
+			refillPit(session, level)
+			sendPlayerState(session)
+		end
+	end)
+end
+
+local function takeToken(session: Session): boolean
+	local vacuum = Balance.getVacuum(session.profile.data.vacuumTier)
+	local now = os.clock()
+	local rate = vacuum.suckRate * RATE_SLACK
+	local burst = math.max(6, vacuum.suckRate * 3)
+	session.tokens = math.min(burst, session.tokens + (now - session.lastTokenTime) * rate)
+	session.lastTokenTime = now
+	if session.tokens >= 1 then
+		session.tokens -= 1
+		return true
+	end
+	return false
+end
+
+local function isNearPit(session: Session, level: number): boolean
+	local character = session.player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return false
+	end
+	local vacuum = Balance.getVacuum(session.profile.data.vacuumTier)
+	local position = root.Position
+	return Layout.distanceToPit(Layout.Segments[level], position.X, position.Z) <= vacuum.range + RANGE_SLACK
+end
+
+local function onCollect(player: Player, seq: any, level: any, generation: any, ids: any)
+	local session = sessions[player]
+	if not session or not session.started then
+		return
+	end
+	if typeof(seq) ~= "number" or typeof(level) ~= "number" or typeof(generation) ~= "number" then
+		return
+	end
+	if typeof(ids) ~= "table" or #ids == 0 or #ids > MAX_IDS_PER_BATCH then
+		return
+	end
+	session.ackSeq = math.max(session.ackSeq, seq)
+
+	local data = session.profile.data
+	local pit = session.pits[level]
+	local rejected = {}
+	if level % 1 ~= 0 or level < 1 or level > data.unlockedLevel or not pit or pit.generation ~= generation then
+		-- Old generation (e.g. right after a refill): the client already
+		-- replaced those balls, so nothing to send back.
+		sendPlayerState(session)
+		return
+	end
+
+	local nearPit = isNearPit(session, level)
+	local capacity = bagCapacity(session)
+	local bagWasFull = false
+	for _, id in ids do
+		local valid = typeof(id) == "number" and id % 1 == 0 and id >= 1 and id <= pit.spawnCount
+		if valid and not pit.collected[id] then
+			if nearPit and data.bag < capacity and takeToken(session) then
+				pit.collected[id] = true
+				pit.collectedCount += 1
+				data.bag += 1
+			else
+				bagWasFull = bagWasFull or data.bag >= capacity
+				table.insert(rejected, id)
+			end
+		end
+	end
+
+	local isFrontier = level == data.unlockedLevel and not data.completed
+	if isFrontier then
+		local pitSize = frontierPitSize(data)
+		data.frontierCollected = pitSize - (pit.spawnCount - pit.collectedCount)
+	end
+
+	if #rejected > 0 then
+		CollectRejected:FireClient(player, level, generation, rejected)
+		if bagWasFull then
+			Notify:FireClient(player, "BagFull")
+		end
+	end
+
+	if pit.collectedCount >= pit.spawnCount and not pit.emptied then
+		pit.emptied = true
+		onPitEmptied(session, level)
+	end
+	sendPlayerState(session)
+end
+
+local function onBuy(player: Player, track: any, tier: any): (boolean, string)
+	local session = sessions[player]
+	if not session or not session.started then
+		return false, "Still loading..."
+	end
+	local now = os.clock()
+	if now - session.lastBuy < 0.2 then
+		return false, "Slow down!"
+	end
+	session.lastBuy = now
+	if typeof(tier) ~= "number" or tier % 1 ~= 0 then
+		return false, "Invalid item."
+	end
+
+	local data = session.profile.data
+	local current: number
+	local item: { price: number, name: string }?
+	if track == "Vacuum" then
+		current = data.vacuumTier
+		item = Balance.Vacuums[tier]
+	elseif track == "Bag" then
+		current = data.bagTier
+		item = Balance.Bags[tier]
+	else
+		return false, "Invalid item."
+	end
+
+	if tier <= current then
+		return false, "You already own this."
+	end
+	if tier ~= current + 1 or not item then
+		return false, "Buy the one before it first."
+	end
+	if data.coins < item.price then
+		return false, "Not enough coins."
+	end
+
+	data.coins -= item.price
+	if track == "Vacuum" then
+		data.vacuumTier = tier
+	else
+		data.bagTier = tier
+	end
+	sendPlayerState(session)
+	return true, `Bought {item.name}!`
+end
+
+local function checkDeposits()
+	for player, session in sessions do
+		local data = session.profile.data
+		if not session.started or data.bag <= 0 then
+			continue
+		end
+		local character = player.Character
+		local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+		if not root then
+			continue
+		end
+		local position = root.Position
+		if position.Y > 8 then
+			continue
+		end
+		local level = Layout.levelAtX(position.X)
+		local segment = Layout.Segments[level]
+		if level <= data.unlockedLevel and Layout.isOnDeposit(segment, position.X, position.Z) then
+			local amount = data.bag * Balance.BALL_VALUE * Balance.Levels[level].multiplier
+			local balls = data.bag
+			data.coins += amount
+			data.bag = 0
+			Notify:FireClient(player, "Deposit", amount, balls)
+			sendPlayerState(session)
+		end
+	end
+end
+
+local function onProfileLoaded(player: Player, profile: PlayerData.Profile)
+	local session: Session = {
+		player = player,
+		profile = profile,
+		pits = {},
+		tokens = 6,
+		lastTokenTime = os.clock(),
+		ackSeq = 0,
+		clientReady = false,
+		started = false,
+		lastBuy = 0,
+	}
+	setupPits(session)
+	sessions[player] = session
+	if player:GetAttribute("ClientReady") then
+		session.clientReady = true
+		startSession(session)
+	end
+end
+
+function GameService.start()
+	PlayerData.Loaded:Connect(onProfileLoaded)
+
+	ClientReady.OnServerEvent:Connect(function(player: Player)
+		player:SetAttribute("ClientReady", true)
+		local session = sessions[player]
+		if session then
+			session.clientReady = true
+			startSession(session)
+		end
+	end)
+
+	Players.PlayerRemoving:Connect(function(player)
+		sessions[player] = nil
+	end)
+
+	Collect.OnServerEvent:Connect(onCollect)
+	Buy.OnServerInvoke = onBuy
+
+	task.spawn(function()
+		while true do
+			task.wait(DEPOSIT_CHECK_INTERVAL)
+			checkDeposits()
+		end
+	end)
+end
+
+return GameService

@@ -1,0 +1,358 @@
+--!strict
+--[[
+	WorldBuilder: builds the shared, static parts of the world on the server
+	from Layout + Balance: floors, pit rims, shops, deposit pads, signs and the
+	conveyor belt.
+
+	The parts that are different for every player (balls, red glass walls with
+	counters, refill pipes) are built on the client in WorldView.
+]]
+
+local Lighting = game:GetService("Lighting")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Balance = require(ReplicatedStorage.Shared.Balance)
+local Layout = require(ReplicatedStorage.Shared.Layout)
+
+local WorldBuilder = {}
+
+local COLORS = {
+	floor = Color3.fromRGB(236, 240, 245),
+	lobby = Color3.fromRGB(214, 226, 240),
+	pitFloor = Color3.fromRGB(120, 180, 235),
+	rim = Color3.fromRGB(255, 255, 255),
+	shop = Color3.fromRGB(255, 196, 92),
+	shopRoof = Color3.fromRGB(240, 90, 90),
+	deposit = Color3.fromRGB(80, 210, 120),
+	belt = Color3.fromRGB(60, 64, 72),
+	beltArrow = Color3.fromRGB(255, 214, 64),
+	trophy = Color3.fromRGB(255, 200, 40),
+}
+
+local function makePart(props: { [string]: any }): Part
+	local part = Instance.new("Part")
+	part.Anchored = true
+	part.TopSurface = Enum.SurfaceType.Smooth
+	part.BottomSurface = Enum.SurfaceType.Smooth
+	part.Material = Enum.Material.SmoothPlastic
+	for key, value in props do
+		(part :: any)[key] = value
+	end
+	return part
+end
+
+local function addSurfaceText(part: BasePart, face: Enum.NormalId, text: string, color: Color3?)
+	local gui = Instance.new("SurfaceGui")
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = 40
+	gui.LightInfluence = 0
+	local label = Instance.new("TextLabel")
+	label.Size = UDim2.fromScale(1, 1)
+	label.BackgroundTransparency = 1
+	label.Font = Enum.Font.FredokaOne
+	label.TextScaled = true
+	label.TextColor3 = color or Color3.new(1, 1, 1)
+	label.Text = text
+	label.Parent = gui
+	gui.Parent = part
+end
+
+local function buildSegment(segment: Layout.Segment, parent: Instance)
+	local level = Balance.Levels[segment.level]
+	local model = Instance.new("Model")
+	model.Name = "Level" .. segment.level
+	model:SetAttribute("Level", segment.level)
+	-- Always stream the whole segment to clients; balls are spawned locally
+	-- and need the pit to exist.
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+
+	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
+	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
+	local length = segment.endX - segment.startX
+
+	-- Floor
+	makePart({
+		Name = "Floor",
+		Size = Vector3.new(length, 1, floorWidth),
+		Position = Vector3.new(segment.startX + length / 2, -0.5, floorCenterZ),
+		Color = COLORS.floor,
+		Parent = model,
+	})
+	-- Lobby tint
+	makePart({
+		Name = "LobbyFloor",
+		Size = Vector3.new(Layout.LOBBY_LENGTH - 2, 0.1, Layout.PIT_HALF_WIDTH * 2 + 6),
+		Position = Vector3.new(segment.startX + Layout.LOBBY_LENGTH / 2, 0.05, -1),
+		Color = COLORS.lobby,
+		CanCollide = false,
+		Parent = model,
+	})
+
+	-- Pit: a coloured floor and four rim walls.
+	local innerZ = Layout.PIT_HALF_WIDTH * 2
+	local t = Layout.RIM_THICKNESS
+	local h = Layout.RIM_HEIGHT
+	makePart({
+		Name = "PitFloor",
+		Size = Vector3.new(segment.pitLength, 0.1, innerZ),
+		Position = Vector3.new(segment.pitCenterX, 0.05, 0),
+		Color = COLORS.pitFloor,
+		CanCollide = false,
+		Parent = model,
+	})
+	local rimSpecs = {
+		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, -(Layout.PIT_HALF_WIDTH + t / 2)) },
+		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, Layout.PIT_HALF_WIDTH + t / 2) },
+		{ Vector3.new(t, h, innerZ), Vector3.new(segment.pitStartX - t / 2, h / 2, 0) },
+		{ Vector3.new(t, h, innerZ), Vector3.new(segment.pitEndX + t / 2, h / 2, 0) },
+	}
+	for i, spec in rimSpecs do
+		makePart({
+			Name = "Rim" .. i,
+			Size = spec[1],
+			Position = spec[2],
+			Color = COLORS.rim,
+			Parent = model,
+		})
+	end
+
+	-- Shop stand
+	local shop = Instance.new("Model")
+	shop.Name = "Shop"
+	local counter = makePart({
+		Name = "Counter",
+		Size = Vector3.new(8, 3, 3),
+		Position = Vector3.new(segment.lobbyX, 1.5, Layout.SHOP_Z),
+		Color = COLORS.shop,
+		Parent = shop,
+	})
+	for _, x in { -3.5, 3.5 } do
+		makePart({
+			Name = "Post",
+			Size = Vector3.new(0.6, 6, 0.6),
+			Position = Vector3.new(segment.lobbyX + x, 6, Layout.SHOP_Z + 1),
+			Color = COLORS.rim,
+			Parent = shop,
+		})
+	end
+	makePart({
+		Name = "Roof",
+		Size = Vector3.new(9, 0.6, 5),
+		Position = Vector3.new(segment.lobbyX, 9.3, Layout.SHOP_Z),
+		Color = COLORS.shopRoof,
+		Parent = shop,
+	})
+	local sign = makePart({
+		Name = "Sign",
+		Size = Vector3.new(8, 2, 0.4),
+		Position = Vector3.new(segment.lobbyX, 8, Layout.SHOP_Z - 2.3),
+		Color = COLORS.shopRoof,
+		Parent = shop,
+	})
+	addSurfaceText(sign, Enum.NormalId.Front, "SHOP")
+	addSurfaceText(sign, Enum.NormalId.Back, "SHOP")
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ShopPrompt"
+	prompt.ActionText = "Open Shop"
+	prompt.ObjectText = "Vacuums & Bags"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 12
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = counter
+	shop.Parent = model
+
+	-- Deposit pad
+	local pad = makePart({
+		Name = "DepositPad",
+		Size = Vector3.new(Layout.DEPOSIT_SIZE, 0.4, Layout.DEPOSIT_SIZE),
+		Position = Vector3.new(segment.lobbyX, 0.2, Layout.DEPOSIT_Z),
+		Color = COLORS.deposit,
+		Material = Enum.Material.Neon,
+		Parent = model,
+	})
+	pad:SetAttribute("Level", segment.level)
+	local billboard = Instance.new("BillboardGui")
+	billboard.Size = UDim2.fromScale(10, 3)
+	billboard.StudsOffsetWorldSpace = Vector3.new(0, 5, 0)
+	billboard.MaxDistance = 150
+	billboard.LightInfluence = 0
+	local padText = Instance.new("TextLabel")
+	padText.Size = UDim2.fromScale(1, 1)
+	padText.BackgroundTransparency = 1
+	padText.Font = Enum.Font.FredokaOne
+	padText.TextScaled = true
+	padText.TextColor3 = Color3.new(1, 1, 1)
+	padText.TextStrokeTransparency = 0.3
+	padText.Text = `DEPOSIT  x{level.multiplier}`
+	padText.Parent = billboard
+	billboard.Parent = pad
+
+	-- Level sign above the lobby
+	local levelSign = makePart({
+		Name = "LevelSign",
+		Size = Vector3.new(0.4, 4, 14),
+		Position = Vector3.new(segment.startX + 1, 12, -1),
+		Color = Color3.fromRGB(70, 90, 140),
+		Parent = model,
+	})
+	addSurfaceText(levelSign, Enum.NormalId.Right, `LEVEL {segment.level}`)
+	addSurfaceText(levelSign, Enum.NormalId.Left, `LEVEL {segment.level}`)
+
+	-- Invisible side barriers so nobody falls off the world
+	for _, z in { Layout.FLOOR_MIN_Z - 0.5, Layout.FLOOR_MAX_Z + 0.5 } do
+		makePart({
+			Name = "Barrier",
+			Size = Vector3.new(length, 60, 1),
+			Position = Vector3.new(segment.startX + length / 2, 30, z),
+			Transparency = 1,
+			Parent = model,
+		})
+	end
+
+	-- Conveyor belt chunk (two lanes). An anchored part with a velocity
+	-- carries whatever stands on it.
+	for _, lane in { { z = Layout.CONVEYOR_FORWARD_Z, dir = 1 }, { z = Layout.CONVEYOR_BACK_Z, dir = -1 } } do
+		local belt = makePart({
+			Name = if lane.dir > 0 then "ConveyorForward" else "ConveyorBack",
+			Size = Vector3.new(length, 1, Layout.CONVEYOR_WIDTH),
+			Position = Vector3.new(segment.startX + length / 2, 0, lane.z),
+			Color = COLORS.belt,
+			Parent = model,
+		})
+		belt.AssemblyLinearVelocity = Vector3.new(Balance.CONVEYOR_SPEED * lane.dir, 0, 0)
+		belt:SetAttribute("ConveyorDirection", lane.dir)
+		-- Yellow chevrons (">") that show which way the lane moves.
+		for x = segment.startX + 4, segment.endX - 4, 10 do
+			local tip = Vector3.new(x + 0.7 * lane.dir, 0.55, lane.z)
+			for _, side in { -1, 1 } do
+				local arm = Vector3.new(-lane.dir * 0.707, 0, side * 0.707)
+				local center = tip + arm
+				makePart({
+					Name = "Arrow",
+					Size = Vector3.new(0.4, 0.1, 2),
+					CFrame = CFrame.lookAt(center, center + arm),
+					Color = COLORS.beltArrow,
+					Material = Enum.Material.Neon,
+					CanCollide = false,
+					CanQuery = false,
+					CanTouch = false,
+					Parent = model,
+				})
+			end
+		end
+	end
+
+	model.Parent = parent
+end
+
+local function buildFinale(parent: Instance)
+	local model = Instance.new("Model")
+	model.Name = "Finale"
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	local startX = Layout.WORLD_END_X
+	local length = Layout.FINALE_LENGTH
+	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
+	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
+	makePart({
+		Name = "Floor",
+		Size = Vector3.new(length, 1, floorWidth),
+		Position = Vector3.new(startX + length / 2, -0.5, floorCenterZ),
+		Color = COLORS.lobby,
+		Parent = model,
+	})
+	makePart({
+		Name = "TrophyBase",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(3, 6, 6),
+		CFrame = CFrame.new(startX + length / 2, 1.5, -2) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = COLORS.rim,
+		Parent = model,
+	})
+	makePart({
+		Name = "Trophy",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.new(5, 5, 5),
+		Position = Vector3.new(startX + length / 2, 5.5, -2),
+		Color = COLORS.trophy,
+		Material = Enum.Material.Neon,
+		Parent = model,
+	})
+	local sign = makePart({
+		Name = "Sign",
+		Size = Vector3.new(0.4, 5, 24),
+		Position = Vector3.new(startX + length - 1, 10, -2),
+		Color = Color3.fromRGB(70, 90, 140),
+		Parent = model,
+	})
+	addSurfaceText(sign, Enum.NormalId.Left, "YOU CLEARED EVERY PIT!")
+	for _, z in { Layout.FLOOR_MIN_Z - 0.5, Layout.FLOOR_MAX_Z + 0.5 } do
+		makePart({
+			Name = "Barrier",
+			Size = Vector3.new(length, 60, 1),
+			Position = Vector3.new(startX + length / 2, 30, z),
+			Transparency = 1,
+			Parent = model,
+		})
+	end
+	makePart({
+		Name = "EndWall",
+		Size = Vector3.new(1, 60, floorWidth),
+		Position = Vector3.new(startX + length + 0.5, 30, floorCenterZ),
+		Transparency = 1,
+		Parent = model,
+	})
+	model.Parent = parent
+end
+
+function WorldBuilder.build(): Folder
+	-- The Baseplate template's own floor and spawn would get in the way.
+	for _, name in { "Baseplate", "SpawnLocation" } do
+		local existing = workspace:FindFirstChild(name)
+		if existing and existing:IsA("BasePart") then
+			existing:Destroy()
+		end
+	end
+
+	Lighting.ClockTime = 14
+	Lighting.Brightness = 2.5
+	Lighting.OutdoorAmbient = Color3.fromRGB(150, 150, 160)
+
+	local world = Instance.new("Folder")
+	world.Name = "World"
+
+	for _, segment in Layout.Segments do
+		buildSegment(segment, world)
+	end
+	buildFinale(world)
+
+	-- Back wall at the very start
+	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
+	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
+	makePart({
+		Name = "StartWall",
+		Size = Vector3.new(1, 60, floorWidth),
+		Position = Vector3.new(Layout.WORLD_START_X - 0.5, 30, floorCenterZ),
+		Transparency = 1,
+		Parent = world,
+	})
+
+	local first = Layout.Segments[1]
+	local spawn = Instance.new("SpawnLocation")
+	spawn.Name = "Spawn"
+	spawn.Anchored = true
+	spawn.Neutral = true
+	spawn.Duration = 0
+	spawn.Size = Vector3.new(6, 0.4, 6)
+	-- Face down the line (+X), toward the pit.
+	spawn.CFrame = CFrame.new(first.startX + 5, 0.2, 2) * CFrame.Angles(0, -math.pi / 2, 0)
+	spawn.Color = COLORS.lobby
+	spawn.Material = Enum.Material.SmoothPlastic
+	spawn.TopSurface = Enum.SurfaceType.Smooth
+	spawn.Parent = world
+
+	world.Parent = workspace
+	return world
+end
+
+return WorldBuilder

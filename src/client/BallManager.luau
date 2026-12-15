@@ -1,0 +1,339 @@
+--!strict
+--[[
+	BallManager: owns every ball part. Balls only exist on this client, so the
+	physics costs no network traffic and every player has their own pits.
+
+	Each pit has a list of ball ids from the server (see GameService). To save
+	performance, only pits near the player are "materialized" as real parts;
+	the rest are just a list of ids until you walk closer.
+
+	The pit right after your unlocked level is shown full but can't be
+	vacuumed (you see it through the red glass).
+]]
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+
+local Balance = require(ReplicatedStorage.Shared.Balance)
+local Layout = require(ReplicatedStorage.Shared.Layout)
+local Types = require(ReplicatedStorage.Shared.Types)
+local Sounds = require(ReplicatedStorage.Shared.Sounds)
+local ClientState = require(script.Parent.ClientState)
+
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local LevelStateRemote = Remotes:WaitForChild("LevelState") :: RemoteEvent
+local CollectRejected = Remotes:WaitForChild("CollectRejected") :: RemoteEvent
+
+local BALL_COLORS = {
+	Color3.fromRGB(255, 89, 94), -- red
+	Color3.fromRGB(255, 202, 58), -- yellow
+	Color3.fromRGB(138, 201, 38), -- green
+	Color3.fromRGB(25, 130, 196), -- blue
+	Color3.fromRGB(106, 76, 147), -- purple
+	Color3.fromRGB(255, 146, 76), -- orange
+	Color3.fromRGB(255, 130, 190), -- pink
+	Color3.fromRGB(80, 220, 220), -- cyan
+}
+local BALL_PHYSICS = PhysicalProperties.new(0.4, 0.4, 0.35, 1, 1)
+local MATERIALIZE_DISTANCE = 40 -- studs past a segment's ends
+local SPAWNS_PER_FRAME = 120
+local POUR_SECONDS = 3.5
+
+export type BallInfo = { level: number, id: number }
+
+type Pit = {
+	level: number,
+	generation: number,
+	locked: boolean, -- decoration only (the next, still locked level)
+	ids: { [number]: boolean }, -- balls that should exist
+	parts: { [number]: Part },
+	materialized: boolean,
+	spawnToken: number, -- bumps to cancel an in-progress spawn
+}
+
+local BallManager = {}
+
+local folder = Instance.new("Folder")
+folder.Name = "MyBalls"
+folder.Parent = workspace
+BallManager.Folder = folder
+
+local pits: { [number]: Pit } = {}
+local infoByPart: { [Part]: BallInfo } = {}
+
+local function newBall(level: number, id: number, position: Vector3, anchored: boolean): Part
+	local ball = Instance.new("Part")
+	ball.Name = "Ball"
+	ball.Shape = Enum.PartType.Ball
+	ball.Size = Vector3.one * Balance.BALL_DIAMETER
+	ball.Color = BALL_COLORS[math.random(1, #BALL_COLORS)]
+	ball.Material = Enum.Material.SmoothPlastic
+	ball.TopSurface = Enum.SurfaceType.Smooth
+	ball.BottomSurface = Enum.SurfaceType.Smooth
+	ball.CastShadow = false
+	ball.CanTouch = false
+	ball.Anchored = anchored
+	ball.CustomPhysicalProperties = BALL_PHYSICS
+	ball.Position = position
+	ball.Parent = folder
+	infoByPart[ball] = { level = level, id = id }
+	return ball
+end
+
+-- A tidy grid inside the pit, layer by layer, with a little jitter so it
+-- looks natural. Starting from a grid avoids balls exploding apart.
+local function gridPosition(segment: Layout.Segment, index: number): Vector3
+	local d = Balance.BALL_DIAMETER
+	local nx = math.max(1, math.floor(segment.pitLength / d))
+	local nz = math.max(1, math.floor(Layout.PIT_HALF_WIDTH * 2 / d))
+	local perLayer = nx * nz
+	local layer = index // perLayer
+	local inLayer = index % perLayer
+	local ix = inLayer % nx
+	local iz = inLayer // nx
+	local jitter = d * 0.08
+	return Vector3.new(
+		segment.pitStartX + d / 2 + ix * d + (math.random() - 0.5) * jitter,
+		d / 2 + 0.15 + layer * d,
+		-Layout.PIT_HALF_WIDTH + d / 2 + iz * d + (math.random() - 0.5) * jitter
+	)
+end
+
+local function destroyParts(pit: Pit)
+	pit.spawnToken += 1
+	for _, part in pit.parts do
+		infoByPart[part] = nil
+		part:Destroy()
+	end
+	pit.parts = {}
+end
+
+local function sortedIds(pit: Pit): { number }
+	local list = {}
+	for id in pit.ids do
+		table.insert(list, id)
+	end
+	table.sort(list)
+	return list
+end
+
+-- Spawns parts for every id in the pit that has none yet.
+local function materialize(pit: Pit, pour: boolean)
+	pit.materialized = true
+	pit.spawnToken += 1
+	local token = pit.spawnToken
+	local segment = Layout.Segments[pit.level]
+	local list = sortedIds(pit)
+
+	task.spawn(function()
+		if pour then
+			local mouths: { { x: number, side: number } } = {}
+			for _, x in Layout.pipeXs(segment) do
+				for _, side in { -1, 1 } do
+					table.insert(mouths, { x = x, side = side })
+				end
+			end
+			local perFrame = math.max(2, math.ceil(#list / (POUR_SECONDS * 60)))
+			local spawned = 0
+			for _, id in list do
+				if pit.spawnToken ~= token then
+					return
+				end
+				if pit.ids[id] and not pit.parts[id] then
+					local mouth = mouths[(spawned % #mouths) + 1]
+					local position = Vector3.new(
+						mouth.x + (math.random() - 0.5) * 2.5,
+						Layout.PIPE_HEIGHT - 1,
+						mouth.side * (Layout.PIT_HALF_WIDTH - 2) + (math.random() - 0.5) * 1.5
+					)
+					local ball = newBall(pit.level, id, position, false)
+					ball.AssemblyLinearVelocity = Vector3.new(
+						(math.random() - 0.5) * 12,
+						-4,
+						-mouth.side * (6 + math.random() * 10)
+					)
+					pit.parts[id] = ball
+				end
+				spawned += 1
+				if spawned % perFrame == 0 then
+					RunService.Heartbeat:Wait()
+				end
+			end
+		else
+			for index, id in list do
+				if pit.spawnToken ~= token then
+					return
+				end
+				if pit.ids[id] and not pit.parts[id] then
+					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1), pit.locked)
+				end
+				if index % SPAWNS_PER_FRAME == 0 then
+					RunService.Heartbeat:Wait()
+				end
+			end
+		end
+	end)
+end
+
+local function dematerialize(pit: Pit)
+	destroyParts(pit)
+	pit.materialized = false
+end
+
+local function makeLockedPit(level: number): Pit
+	local ids = {}
+	for id = 1, Balance.Levels[level].pitSize do
+		ids[id] = true
+	end
+	return {
+		level = level,
+		generation = 0,
+		locked = true,
+		ids = ids,
+		parts = {},
+		materialized = false,
+		spawnToken = 0,
+	}
+end
+
+local function onLevelState(state: Types.LevelState)
+	local existing = pits[state.level]
+	local wasMaterialized = existing ~= nil and existing.materialized
+	if existing then
+		destroyParts(existing)
+	end
+	local ids = {}
+	for id = 1, state.spawnCount do
+		ids[id] = true
+	end
+	local pit: Pit = {
+		level = state.level,
+		generation = state.generation,
+		locked = false,
+		ids = ids,
+		parts = {},
+		materialized = false,
+		spawnToken = if existing then existing.spawnToken + 1 else 0,
+	}
+	pits[state.level] = pit
+	if wasMaterialized then
+		if state.refill then
+			Sounds.play("Refill")
+		end
+		materialize(pit, state.refill)
+	end
+end
+
+local function onRejected(level: number, generation: number, ids: { number })
+	local pit = pits[level]
+	if not pit or pit.generation ~= generation then
+		return
+	end
+	local segment = Layout.Segments[level]
+	for _, id in ids do
+		pit.ids[id] = true
+		if pit.materialized and not pit.parts[id] then
+			-- Drop it back into the pit from above.
+			local position = Vector3.new(
+				segment.pitCenterX + (math.random() - 0.5) * (segment.pitLength - 4),
+				Layout.RIM_HEIGHT + 6,
+				(math.random() - 0.5) * (Layout.PIT_HALF_WIDTH * 2 - 4)
+			)
+			pit.parts[id] = newBall(level, id, position, false)
+		end
+	end
+end
+
+-- Info about a ball part, or nil if it isn't a ball we can vacuum.
+function BallManager.getInfo(part: BasePart): BallInfo?
+	local info = infoByPart[part :: Part]
+	if not info then
+		return nil
+	end
+	local pit = pits[info.level]
+	if not pit or pit.locked then
+		return nil
+	end
+	return info
+end
+
+function BallManager.getGeneration(level: number): number
+	local pit = pits[level]
+	return if pit then pit.generation else -1
+end
+
+-- Removes a ball the vacuum swallowed.
+function BallManager.consume(part: BasePart)
+	local info = infoByPart[part :: Part]
+	if not info then
+		return
+	end
+	infoByPart[part :: Part] = nil
+	local pit = pits[info.level]
+	if pit then
+		pit.ids[info.id] = nil
+		pit.parts[info.id] = nil
+	end
+	part:Destroy()
+end
+
+local function updateMaterialized()
+	local state = ClientState.state
+	local character = Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not state or not root then
+		return
+	end
+	local x = root.Position.X
+	local current = Layout.levelAtX(x)
+	local unlocked = state.unlockedLevel
+
+	-- The next locked pit is decoration until the server unlocks it.
+	local nextLevel = unlocked + 1
+	if nextLevel <= Balance.LEVEL_COUNT and not pits[nextLevel] then
+		pits[nextLevel] = makeLockedPit(nextLevel)
+	end
+
+	for level, pit in pits do
+		local segment = Layout.Segments[level]
+		local near = x > segment.startX - MATERIALIZE_DISTANCE and x < segment.endX + MATERIALIZE_DISTANCE
+		local wanted = near or level == current + 1
+		if wanted and not pit.materialized then
+			materialize(pit, false)
+		elseif not wanted and pit.materialized then
+			dematerialize(pit)
+		end
+	end
+end
+
+-- Puts back balls that escaped the pit (flung out or fell off the world).
+local function rescueStrays()
+	for part, info in infoByPart do
+		if part.Anchored then
+			continue
+		end
+		local segment = Layout.Segments[info.level]
+		local position = part.Position
+		local strayed = position.Y < -20
+			or Layout.distanceToPit(segment, position.X, position.Z) > 40
+		if strayed then
+			part.AssemblyLinearVelocity = Vector3.zero
+			part.Position = Vector3.new(segment.pitCenterX, Layout.RIM_HEIGHT + 6, 0)
+		end
+	end
+end
+
+function BallManager.start()
+	LevelStateRemote.OnClientEvent:Connect(onLevelState)
+	CollectRejected.OnClientEvent:Connect(onRejected)
+	task.spawn(function()
+		while true do
+			updateMaterialized()
+			rescueStrays()
+			task.wait(0.5)
+		end
+	end)
+end
+
+return BallManager
