@@ -27,6 +27,9 @@ local COLORS = {
 	belt = Color3.fromRGB(60, 64, 72),
 	beltArrow = Color3.fromRGB(255, 214, 64),
 	trophy = Color3.fromRGB(255, 200, 40),
+	wall = Color3.fromRGB(205, 220, 240),
+	ceiling = Color3.fromRGB(245, 245, 250),
+	light = Color3.fromRGB(255, 250, 235),
 }
 
 local function makePart(props: { [string]: any }): Part
@@ -58,6 +61,52 @@ local function addSurfaceText(part: BasePart, face: Enum.NormalId, text: string,
 	gui.Parent = part
 end
 
+-- Side walls, a ceiling and ceiling lights over a stretch of the world.
+local LIGHT_SPACING = 16
+
+local function addShell(parent: Instance, startX: number, length: number)
+	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
+	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
+	local h = Layout.CEILING_HEIGHT
+	for _, z in { Layout.FLOOR_MIN_Z - 0.5, Layout.FLOOR_MAX_Z + 0.5 } do
+		makePart({
+			Name = "SideWall",
+			Size = Vector3.new(length, h, 1),
+			Position = Vector3.new(startX + length / 2, h / 2, z),
+			Color = COLORS.wall,
+			Parent = parent,
+		})
+	end
+	makePart({
+		Name = "Ceiling",
+		Size = Vector3.new(length, 1, floorWidth + 2),
+		Position = Vector3.new(startX + length / 2, h + 0.5, floorCenterZ),
+		Color = COLORS.ceiling,
+		Parent = parent,
+	})
+	for x = startX + LIGHT_SPACING / 2, startX + length, LIGHT_SPACING do
+		local panel = makePart({
+			Name = "CeilingLight",
+			Size = Vector3.new(6, 0.2, 6),
+			Position = Vector3.new(x, h - 0.1, floorCenterZ),
+			Color = COLORS.light,
+			Material = Enum.Material.Neon,
+			CanCollide = false,
+			CanQuery = false,
+			CanTouch = false,
+			CastShadow = false,
+			Parent = parent,
+		})
+		local light = Instance.new("SurfaceLight")
+		light.Face = Enum.NormalId.Bottom
+		light.Range = 40
+		light.Angle = 120
+		light.Brightness = 1.5
+		light.Color = COLORS.light
+		light.Parent = panel
+	end
+end
+
 local function buildSegment(segment: Layout.Segment, parent: Instance)
 	local level = Balance.Levels[segment.level]
 	local model = Instance.new("Model")
@@ -82,15 +131,20 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	-- Lobby tint
 	makePart({
 		Name = "LobbyFloor",
-		Size = Vector3.new(Layout.LOBBY_LENGTH - 2, 0.1, Layout.PIT_HALF_WIDTH * 2 + 6),
-		Position = Vector3.new(segment.startX + Layout.LOBBY_LENGTH / 2, 0.05, -1),
+		Size = Vector3.new(Layout.LOBBY_LENGTH - 2, 0.1, Layout.FLOOR_MAX_Z - Layout.CONVEYOR_FORWARD_Z - 4),
+		Position = Vector3.new(
+			segment.startX + Layout.LOBBY_LENGTH / 2,
+			0.05,
+			(Layout.FLOOR_MAX_Z + Layout.CONVEYOR_FORWARD_Z + 2) / 2
+		),
 		Color = COLORS.lobby,
 		CanCollide = false,
 		Parent = model,
 	})
 
 	-- Pit: a coloured floor and four rim walls.
-	local innerZ = Layout.PIT_HALF_WIDTH * 2
+	local half = segment.pitHalfWidth
+	local innerZ = half * 2
 	local t = Layout.RIM_THICKNESS
 	local h = Layout.RIM_HEIGHT
 	makePart({
@@ -102,8 +156,8 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 		Parent = model,
 	})
 	local rimSpecs = {
-		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, -(Layout.PIT_HALF_WIDTH + t / 2)) },
-		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, Layout.PIT_HALF_WIDTH + t / 2) },
+		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, -(half + t / 2)) },
+		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, half + t / 2) },
 		{ Vector3.new(t, h, innerZ), Vector3.new(segment.pitStartX - t / 2, h / 2, 0) },
 		{ Vector3.new(t, h, innerZ), Vector3.new(segment.pitEndX + t / 2, h / 2, 0) },
 	}
@@ -123,7 +177,7 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	local counter = makePart({
 		Name = "Counter",
 		Size = Vector3.new(8, 3, 3),
-		Position = Vector3.new(segment.lobbyX, 1.5, Layout.SHOP_Z),
+		Position = Vector3.new(segment.shopX, 1.5, Layout.SHOP_Z),
 		Color = COLORS.shop,
 		Parent = shop,
 	})
@@ -131,7 +185,7 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 		makePart({
 			Name = "Post",
 			Size = Vector3.new(0.6, 6, 0.6),
-			Position = Vector3.new(segment.lobbyX + x, 6, Layout.SHOP_Z + 1),
+			Position = Vector3.new(segment.shopX + x, 6, Layout.SHOP_Z + 1),
 			Color = COLORS.rim,
 			Parent = shop,
 		})
@@ -139,14 +193,14 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	makePart({
 		Name = "Roof",
 		Size = Vector3.new(9, 0.6, 5),
-		Position = Vector3.new(segment.lobbyX, 9.3, Layout.SHOP_Z),
+		Position = Vector3.new(segment.shopX, 9.3, Layout.SHOP_Z),
 		Color = COLORS.shopRoof,
 		Parent = shop,
 	})
 	local sign = makePart({
 		Name = "Sign",
 		Size = Vector3.new(8, 2, 0.4),
-		Position = Vector3.new(segment.lobbyX, 8, Layout.SHOP_Z - 2.3),
+		Position = Vector3.new(segment.shopX, 8, Layout.SHOP_Z - 2.3),
 		Color = COLORS.shopRoof,
 		Parent = shop,
 	})
@@ -166,7 +220,7 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	local pad = makePart({
 		Name = "DepositPad",
 		Size = Vector3.new(Layout.DEPOSIT_SIZE, 0.4, Layout.DEPOSIT_SIZE),
-		Position = Vector3.new(segment.lobbyX, 0.2, Layout.DEPOSIT_Z),
+		Position = Vector3.new(segment.depositX, 0.2, Layout.DEPOSIT_Z),
 		Color = COLORS.deposit,
 		Material = Enum.Material.Neon,
 		Parent = model,
@@ -192,23 +246,16 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	local levelSign = makePart({
 		Name = "LevelSign",
 		Size = Vector3.new(0.4, 4, 14),
-		Position = Vector3.new(segment.startX + 1, 12, -1),
+		-- High up, so it doesn't cover the ball counter on the glass wall.
+		Position = Vector3.new(segment.startX + 1, 26, -1),
 		Color = Color3.fromRGB(70, 90, 140),
 		Parent = model,
 	})
 	addSurfaceText(levelSign, Enum.NormalId.Right, `LEVEL {segment.level}`)
 	addSurfaceText(levelSign, Enum.NormalId.Left, `LEVEL {segment.level}`)
 
-	-- Invisible side barriers so nobody falls off the world
-	for _, z in { Layout.FLOOR_MIN_Z - 0.5, Layout.FLOOR_MAX_Z + 0.5 } do
-		makePart({
-			Name = "Barrier",
-			Size = Vector3.new(length, 60, 1),
-			Position = Vector3.new(segment.startX + length / 2, 30, z),
-			Transparency = 1,
-			Parent = model,
-		})
-	end
+	-- Side walls and ceiling: the whole world is one long indoor hall.
+	addShell(model, segment.startX, length)
 
 	-- Conveyor belt chunk (two lanes). An anchored part with a velocity
 	-- carries whatever stands on it.
@@ -286,20 +333,12 @@ local function buildFinale(parent: Instance)
 		Parent = model,
 	})
 	addSurfaceText(sign, Enum.NormalId.Left, "YOU CLEARED EVERY PIT!")
-	for _, z in { Layout.FLOOR_MIN_Z - 0.5, Layout.FLOOR_MAX_Z + 0.5 } do
-		makePart({
-			Name = "Barrier",
-			Size = Vector3.new(length, 60, 1),
-			Position = Vector3.new(startX + length / 2, 30, z),
-			Transparency = 1,
-			Parent = model,
-		})
-	end
+	addShell(model, startX, length)
 	makePart({
 		Name = "EndWall",
-		Size = Vector3.new(1, 60, floorWidth),
-		Position = Vector3.new(startX + length + 0.5, 30, floorCenterZ),
-		Transparency = 1,
+		Size = Vector3.new(1, Layout.CEILING_HEIGHT, floorWidth + 2),
+		Position = Vector3.new(startX + length + 0.5, Layout.CEILING_HEIGHT / 2, floorCenterZ),
+		Color = COLORS.wall,
 		Parent = model,
 	})
 	model.Parent = parent
@@ -314,8 +353,11 @@ function WorldBuilder.build(): Folder
 		end
 	end
 
+	-- Indoors: the ceiling blocks the sun, so light comes from ambient light
+	-- and the ceiling panels.
 	Lighting.ClockTime = 14
-	Lighting.Brightness = 2.5
+	Lighting.Brightness = 1
+	Lighting.Ambient = Color3.fromRGB(150, 150, 160)
 	Lighting.OutdoorAmbient = Color3.fromRGB(150, 150, 160)
 
 	local world = Instance.new("Folder")
@@ -331,9 +373,9 @@ function WorldBuilder.build(): Folder
 	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
 	makePart({
 		Name = "StartWall",
-		Size = Vector3.new(1, 60, floorWidth),
-		Position = Vector3.new(Layout.WORLD_START_X - 0.5, 30, floorCenterZ),
-		Transparency = 1,
+		Size = Vector3.new(1, Layout.CEILING_HEIGHT, floorWidth + 2),
+		Position = Vector3.new(Layout.WORLD_START_X - 0.5, Layout.CEILING_HEIGHT / 2, floorCenterZ),
+		Color = COLORS.wall,
 		Parent = world,
 	})
 

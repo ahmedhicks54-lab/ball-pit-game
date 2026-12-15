@@ -12,6 +12,7 @@ local function buildTool(): Tool
 	tool.ToolTip = "Hold to vacuum balls"
 	tool.CanBeDropped = false
 	tool.RequiresHandle = true
+	-- Hold it by the back end; the nozzle (-Z) points forward.
 	tool.Grip = CFrame.new(0, 0, 0.6)
 
 	local handle = Instance.new("Part")

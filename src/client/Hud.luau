@@ -66,11 +66,12 @@ gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 
--- Coins (top centre)
+-- Coins (top left, under the Roblox menu buttons, so the wall counters
+-- in the middle of the screen stay readable)
 local coinsFrame = Instance.new("Frame")
-coinsFrame.AnchorPoint = Vector2.new(0.5, 0)
-coinsFrame.Position = UDim2.new(0.5, 0, 0, 10)
-coinsFrame.Size = UDim2.fromOffset(240, 50)
+coinsFrame.AnchorPoint = Vector2.new(0, 0)
+coinsFrame.Position = UDim2.new(0, 12, 0, 12)
+coinsFrame.Size = UDim2.fromOffset(220, 46)
 coinsFrame.BackgroundColor3 = PANEL
 coinsFrame.BackgroundTransparency = 0.15
 corner(coinsFrame, 12)
@@ -118,8 +119,8 @@ local gearLabel = label({
 
 -- Toasts (upper middle)
 local toastLabel = label({
-	AnchorPoint = Vector2.new(0.5, 0),
-	Position = UDim2.new(0.5, 0, 0, 80),
+	AnchorPoint = Vector2.new(0.5, 1),
+	Position = UDim2.new(0.5, 0, 1, -150),
 	Size = UDim2.fromOffset(560, 46),
 	TextStrokeTransparency = 0.3,
 	TextTransparency = 1,

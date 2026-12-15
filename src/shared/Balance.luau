@@ -43,8 +43,8 @@ Balance.BAG_PRICE_SHARE_FIRST = 0.20 -- first bag upgrade of a level
 Balance.BAG_PRICE_SHARE_SECOND = 0.35 -- second bag upgrade of a level
 Balance.VACUUM_PRICE_SHARE = 0.35 -- the vacuum upgrade of a level
 
--- Physical ball size (studs). Bigger balls fill a pit faster.
-Balance.BALL_DIAMETER = 2
+-- Physical ball size (studs). A Roblox character is about 5 studs tall.
+Balance.BALL_DIAMETER = 0.4
 
 -- Upgrades ----------------------------------------------------------------
 

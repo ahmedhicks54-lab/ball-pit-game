@@ -10,6 +10,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Balance = require(ReplicatedStorage.Shared.Balance)
+local Layout = require(ReplicatedStorage.Shared.Layout)
 local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local ClientState = require(script.Parent.ClientState)
 local BallManager = require(script.Parent.BallManager)
@@ -77,6 +78,20 @@ local function onCharacter(character: Model)
 	for _, child in character:GetChildren() do
 		check(child)
 	end
+
+	-- Make sure you start holding the vacuum (the server also tries).
+	task.spawn(function()
+		local humanoid = character:WaitForChild("Humanoid", 10) :: Humanoid?
+		local backpack = player:WaitForChild("Backpack", 10)
+		if not humanoid or not backpack then
+			return
+		end
+		local tool = backpack:WaitForChild("Vacuum", 10)
+		task.wait(0.5)
+		if tool and tool:IsA("Tool") and tool.Parent == backpack and character.Parent then
+			humanoid:EquipTool(tool)
+		end
+	end)
 end
 
 local function queue(level: number, id: number)
@@ -167,9 +182,11 @@ local function step(dt: number)
 			end
 		else
 			local direction = offset / distance
-			-- Pull harder the closer it gets, plus a little lift over obstacles.
+			-- Pull harder the closer it gets, and lift low balls so they clear
+			-- the pit rim when you vacuum from outside the pit.
 			local speed = vacuum.pullSpeed * (0.5 + 0.5 * (1 - distance / vacuum.range))
-			part.AssemblyLinearVelocity = direction * speed + Vector3.new(0, 4, 0)
+			local lift = 4 + math.max(0, Layout.RIM_HEIGHT + 1 - part.Position.Y) * 4
+			part.AssemblyLinearVelocity = direction * speed + Vector3.new(0, lift, 0)
 		end
 	end
 end

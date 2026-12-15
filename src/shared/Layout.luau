@@ -22,49 +22,59 @@ local Layout = {}
 -- Cross-section (Z axis). The playable floor spans FLOOR_MIN_Z..FLOOR_MAX_Z.
 Layout.FLOOR_MIN_Z = -30
 Layout.FLOOR_MAX_Z = 20
-Layout.PIT_HALF_WIDTH = 12 -- pit inner area spans -12..12 on Z
-Layout.RIM_HEIGHT = 3
-Layout.RIM_THICKNESS = 1
-Layout.PIPE_Z = 17 -- pipes stand at +/- this Z, outside the pit rim
-Layout.PIPE_HEIGHT = 14
+Layout.RIM_HEIGHT = 1.2
+Layout.RIM_THICKNESS = 0.6
+Layout.PIPE_HEIGHT = 8
+Layout.PIPE_RADIUS = 1
 Layout.SHOP_Z = 13
-Layout.DEPOSIT_Z = -6
-Layout.DEPOSIT_SIZE = 10
+Layout.DEPOSIT_Z = 11
+Layout.DEPOSIT_SIZE = 8
 Layout.CONVEYOR_FORWARD_Z = -23
 Layout.CONVEYOR_BACK_Z = -27
 Layout.CONVEYOR_WIDTH = 4
-Layout.WALL_HEIGHT = 30
+Layout.CEILING_HEIGHT = 34 -- the whole world is indoors
+Layout.WALL_HEIGHT = Layout.CEILING_HEIGHT
 Layout.WALL_THICKNESS = 2
 
 -- Lengths along X.
-Layout.LOBBY_LENGTH = 26
+Layout.LOBBY_LENGTH = 26 -- shop and deposit pad stand side by side here
 Layout.EXIT_LENGTH = 14
-Layout.MIN_PIT_LENGTH = 16
-Layout.PIT_FILL_LAYERS = 2.5 -- how many layers deep a full pit is
+
+-- Pit size: big enough for its balls at this depth, never smaller than
+-- MIN_PIT_SIDE, and never wider than MAX_PIT_HALF_WIDTH * 2 (longer instead).
+Layout.PIT_FILL_LAYERS = 1.2
+Layout.MIN_PIT_SIDE = 7
+Layout.MAX_PIT_HALF_WIDTH = 10
 
 export type Segment = {
 	level: number,
 	startX: number,
 	endX: number,
-	lobbyX: number, -- X of the shop and deposit pad
+	shopX: number,
+	depositX: number,
 	pitStartX: number,
 	pitEndX: number,
-	pitLength: number,
+	pitLength: number, -- inner size along X
+	pitHalfWidth: number, -- inner half size along Z
 	pitCenterX: number,
+	pipeZ: number, -- pipes stand at +/- this Z
+	mouthZ: number, -- pipe mouths pour at +/- this Z
 	wallX: number,
 }
 
-local function pitLengthFor(pitSize: number): number
+local function pitSizeFor(pitSize: number): (number, number)
 	local d = Balance.BALL_DIAMETER
-	local width = Layout.PIT_HALF_WIDTH * 2
-	local length = math.ceil(pitSize * d * d / (Layout.PIT_FILL_LAYERS * width))
-	return math.max(Layout.MIN_PIT_LENGTH, length + Layout.RIM_THICKNESS * 2)
+	local area = pitSize * d * d / Layout.PIT_FILL_LAYERS
+	local side = math.max(Layout.MIN_PIT_SIDE, math.sqrt(area))
+	local halfWidth = math.min(Layout.MAX_PIT_HALF_WIDTH, math.ceil(side / 2))
+	local length = math.max(Layout.MIN_PIT_SIDE, math.ceil(area / (halfWidth * 2)))
+	return length, halfWidth
 end
 
 Layout.Segments = {} :: { Segment }
 local cursor = 0
 for _, level in Balance.Levels do
-	local pitLength = pitLengthFor(level.pitSize)
+	local pitLength, pitHalfWidth = pitSizeFor(level.pitSize)
 	local startX = cursor
 	local pitStartX = startX + Layout.LOBBY_LENGTH
 	local pitEndX = pitStartX + pitLength
@@ -73,11 +83,15 @@ for _, level in Balance.Levels do
 		level = level.index,
 		startX = startX,
 		endX = endX,
-		lobbyX = startX + 12,
+		shopX = startX + 7,
+		depositX = startX + 17,
 		pitStartX = pitStartX,
 		pitEndX = pitEndX,
 		pitLength = pitLength,
+		pitHalfWidth = pitHalfWidth,
 		pitCenterX = (pitStartX + pitEndX) / 2,
+		pipeZ = pitHalfWidth + Layout.RIM_THICKNESS + Layout.PIPE_RADIUS + 1,
+		mouthZ = math.max(0, pitHalfWidth - 1),
 		wallX = endX - Layout.WALL_THICKNESS / 2,
 	})
 	cursor = endX
@@ -100,7 +114,7 @@ end
 -- X positions of the refill pipes along a pit (the same on both sides).
 -- Longer pits get more pipes.
 function Layout.pipeXs(segment: Segment): { number }
-	local count = math.max(1, math.floor(segment.pitLength / 28))
+	local count = math.max(1, math.floor(segment.pitLength / 12))
 	local xs = {}
 	for i = 1, count do
 		table.insert(xs, segment.pitStartX + segment.pitLength * (i - 0.5) / count)
@@ -111,13 +125,13 @@ end
 -- True if (x, z) is over the deposit pad of this segment.
 function Layout.isOnDeposit(segment: Segment, x: number, z: number): boolean
 	local half = Layout.DEPOSIT_SIZE / 2
-	return math.abs(x - segment.lobbyX) <= half and math.abs(z - Layout.DEPOSIT_Z) <= half
+	return math.abs(x - segment.depositX) <= half and math.abs(z - Layout.DEPOSIT_Z) <= half
 end
 
 -- Distance on the XZ plane from (x, z) to the pit's inner rectangle (0 inside).
 function Layout.distanceToPit(segment: Segment, x: number, z: number): number
 	local dx = math.max(segment.pitStartX - x, 0, x - segment.pitEndX)
-	local dz = math.max(math.abs(z) - Layout.PIT_HALF_WIDTH, 0)
+	local dz = math.max(math.abs(z) - segment.pitHalfWidth, 0)
 	return math.sqrt(dx * dx + dz * dz)
 end
 

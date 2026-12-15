@@ -24,10 +24,10 @@ local function row(...: string)
 end
 
 print("LEVELS")
-print("level  pit  multiplier  clear payout  pit length")
+print("level  pit  multiplier  clear payout  pit size")
 for _, level in Balance.Levels do
 	local segment = Layout.Segments[level.index]
-	row(pad(level.index, 5), pad(level.pitSize, 5), pad("x" .. level.multiplier, 10), pad(level.clearPayout, 12), pad(segment.pitLength, 10))
+	row(pad(level.index, 5), pad(level.pitSize, 5), pad("x" .. level.multiplier, 10), pad(level.clearPayout, 12), pad(segment.pitLength .. "x" .. segment.pitHalfWidth * 2, 9))
 end
 
 print("\nVACUUMS")
@@ -53,7 +53,7 @@ for _, level in Balance.Levels do
 	local trips = math.ceil(level.pitSize / bag.capacity)
 	local suckTime = level.pitSize / vacuum.suckRate
 	-- Average walk: from the middle of the pit to the deposit pad and back.
-	local oneWay = (segment.pitCenterX - segment.lobbyX) + 6
+	local oneWay = (segment.pitCenterX - segment.depositX) + 4
 	local walkTime = trips * (2 * oneWay / WALK_SPEED + TRIP_OVERHEAD)
 	local levelTime = suckTime + walkTime
 	total += levelTime

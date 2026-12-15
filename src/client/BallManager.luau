@@ -86,7 +86,7 @@ end
 local function gridPosition(segment: Layout.Segment, index: number): Vector3
 	local d = Balance.BALL_DIAMETER
 	local nx = math.max(1, math.floor(segment.pitLength / d))
-	local nz = math.max(1, math.floor(Layout.PIT_HALF_WIDTH * 2 / d))
+	local nz = math.max(1, math.floor(segment.pitHalfWidth * 2 / d))
 	local perLayer = nx * nz
 	local layer = index // perLayer
 	local inLayer = index % perLayer
@@ -96,7 +96,7 @@ local function gridPosition(segment: Layout.Segment, index: number): Vector3
 	return Vector3.new(
 		segment.pitStartX + d / 2 + ix * d + (math.random() - 0.5) * jitter,
 		d / 2 + 0.15 + layer * d,
-		-Layout.PIT_HALF_WIDTH + d / 2 + iz * d + (math.random() - 0.5) * jitter
+		-segment.pitHalfWidth + d / 2 + iz * d + (math.random() - 0.5) * jitter
 	)
 end
 
@@ -143,15 +143,15 @@ local function materialize(pit: Pit, pour: boolean)
 				if pit.ids[id] and not pit.parts[id] then
 					local mouth = mouths[(spawned % #mouths) + 1]
 					local position = Vector3.new(
-						mouth.x + (math.random() - 0.5) * 2.5,
-						Layout.PIPE_HEIGHT - 1,
-						mouth.side * (Layout.PIT_HALF_WIDTH - 2) + (math.random() - 0.5) * 1.5
+						mouth.x + (math.random() - 0.5) * Layout.PIPE_RADIUS,
+						Layout.PIPE_HEIGHT - Layout.PIPE_RADIUS,
+						mouth.side * segment.mouthZ + (math.random() - 0.5) * Layout.PIPE_RADIUS
 					)
 					local ball = newBall(pit.level, id, position, false)
 					ball.AssemblyLinearVelocity = Vector3.new(
-						(math.random() - 0.5) * 12,
-						-4,
-						-mouth.side * (6 + math.random() * 10)
+						(math.random() - 0.5) * 4,
+						-2,
+						-mouth.side * (1 + math.random() * segment.pitHalfWidth)
 					)
 					pit.parts[id] = ball
 				end
@@ -236,9 +236,9 @@ local function onRejected(level: number, generation: number, ids: { number })
 		if pit.materialized and not pit.parts[id] then
 			-- Drop it back into the pit from above.
 			local position = Vector3.new(
-				segment.pitCenterX + (math.random() - 0.5) * (segment.pitLength - 4),
-				Layout.RIM_HEIGHT + 6,
-				(math.random() - 0.5) * (Layout.PIT_HALF_WIDTH * 2 - 4)
+				segment.pitCenterX + (math.random() - 0.5) * (segment.pitLength - 1),
+				Layout.RIM_HEIGHT + 2,
+				(math.random() - 0.5) * (segment.pitHalfWidth * 2 - 1)
 			)
 			pit.parts[id] = newBall(level, id, position, false)
 		end
@@ -307,19 +307,46 @@ local function updateMaterialized()
 	end
 end
 
--- Puts back balls that escaped the pit (flung out or fell off the world).
+-- Puts back balls that escaped the pit: ones that fell off the world or
+-- flew far away right away, and ones resting outside the rim (for example
+-- dropped when the bag filled up) after a few seconds.
+local STRAY_SECONDS = 4
+local strayingSince: { [Part]: number } = {}
+
 local function rescueStrays()
+	local now = os.clock()
 	for part, info in infoByPart do
 		if part.Anchored then
 			continue
 		end
 		local segment = Layout.Segments[info.level]
 		local position = part.Position
-		local strayed = position.Y < -20
-			or Layout.distanceToPit(segment, position.X, position.Z) > 40
-		if strayed then
-			part.AssemblyLinearVelocity = Vector3.zero
-			part.Position = Vector3.new(segment.pitCenterX, Layout.RIM_HEIGHT + 6, 0)
+		local outside = Layout.distanceToPit(segment, position.X, position.Z) > Balance.BALL_DIAMETER / 2
+		local resting = part.AssemblyLinearVelocity.Magnitude < 2
+		local lost = position.Y < -20 or Layout.distanceToPit(segment, position.X, position.Z) > 40
+		if outside and resting and not lost then
+			local since = strayingSince[part]
+			if not since then
+				strayingSince[part] = now
+				continue
+			elseif now - since < STRAY_SECONDS then
+				continue
+			end
+		elseif not lost then
+			strayingSince[part] = nil
+			continue
+		end
+		strayingSince[part] = nil
+		part.AssemblyLinearVelocity = Vector3.zero
+		part.Position = Vector3.new(
+			segment.pitCenterX + (math.random() - 0.5) * (segment.pitLength - 1),
+			Layout.RIM_HEIGHT + 2,
+			(math.random() - 0.5) * (segment.pitHalfWidth * 2 - 1)
+		)
+	end
+	for part in strayingSince do
+		if not infoByPart[part] then
+			strayingSince[part] = nil
 		end
 	end
 end

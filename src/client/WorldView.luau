@@ -94,12 +94,12 @@ local function buildPipes(level: number, animate: boolean)
 	local segment = Layout.Segments[level]
 	local model = Instance.new("Model")
 	model.Name = "Pipes" .. level
-	local radius = 2
+	local radius = Layout.PIPE_RADIUS
 	local parts = {}
 	for _, x in Layout.pipeXs(segment) do
 		for _, side in { -1, 1 } do
-			local z = side * Layout.PIPE_Z
-			local mouthZ = side * (Layout.PIT_HALF_WIDTH - 2)
+			local z = side * segment.pipeZ
+			local mouthZ = side * segment.mouthZ
 			local top = Layout.PIPE_HEIGHT
 			-- Vertical pipe
 			table.insert(parts, makePart({
