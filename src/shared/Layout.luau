@@ -43,9 +43,9 @@ Layout.EXIT_LENGTH = 14
 
 -- Pit size: big enough for its balls at this depth, never smaller than
 -- MIN_PIT_SIDE, and never wider than MAX_PIT_HALF_WIDTH * 2 (longer instead).
-Layout.PIT_FILL_LAYERS = 2.5
+Layout.PIT_FILL_LAYERS = 1.2
 Layout.MIN_PIT_SIDE = 7
-Layout.MAX_PIT_HALF_WIDTH = 14
+Layout.MAX_PIT_HALF_WIDTH = 12
 
 export type Segment = {
 	level: number,

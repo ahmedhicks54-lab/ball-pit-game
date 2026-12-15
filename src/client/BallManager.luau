@@ -30,18 +30,13 @@ local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local LevelStateRemote = Remotes:WaitForChild("LevelState") :: RemoteEvent
 local CollectRejected = Remotes:WaitForChild("CollectRejected") :: RemoteEvent
 
-local BALL_COLORS = {
-	Color3.fromRGB(255, 89, 94), -- red
-	Color3.fromRGB(255, 202, 58), -- yellow
-	Color3.fromRGB(138, 201, 38), -- green
-	Color3.fromRGB(25, 130, 196), -- blue
-	Color3.fromRGB(106, 76, 147), -- purple
-	Color3.fromRGB(255, 146, 76), -- orange
-	Color3.fromRGB(255, 130, 190), -- pink
-	Color3.fromRGB(80, 220, 220), -- cyan
-}
+-- One colour per level, from Balance.LEVEL_COLORS.
+local function levelColor(level: number): Color3
+	local rgb = Balance.LEVEL_COLORS[((level - 1) % #Balance.LEVEL_COLORS) + 1]
+	return Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+end
 local BALL_PHYSICS = PhysicalProperties.new(0.4, 0.4, 0.35, 1, 1)
-local MATERIALIZE_DISTANCE = 40 -- studs past a segment's ends
+local MATERIALIZE_DISTANCE = 20 -- studs past a segment's ends
 local SPAWNS_PER_FRAME = 120
 local POUR_SECONDS = 3.5
 
@@ -75,7 +70,7 @@ local function newBall(level: number, id: number, position: Vector3, anchored: b
 	ball.Name = "Ball"
 	ball.Shape = Enum.PartType.Ball
 	ball.Size = Vector3.one * Balance.BALL_DIAMETER
-	ball.Color = BALL_COLORS[math.random(1, #BALL_COLORS)]
+	ball.Color = levelColor(level)
 	ball.Material = Enum.Material.SmoothPlastic
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth

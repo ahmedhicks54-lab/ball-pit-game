@@ -4,24 +4,22 @@
 
 	The idea in one paragraph
 	-------------------------
-	Each level's pit is 1.5x bigger than the last, and each level's deposit
-	multiplier is 2x the last. So the coins you earn by clearing a level's pit
-	the first time grow 3x per level (1.5 x 2). Upgrade prices are NOT typed in
-	by hand: each upgrade is assigned to the level where you are meant to buy it,
-	and its price is a fixed share of what clearing that level pays. That keeps
-	prices, pit sizes and multipliers locked together: change PIT_GROWTH or
-	MULTIPLIER_GROWTH and every price follows.
+	Every level has the same big pit with the same number of balls (each
+	level in its own colour). What changes is the deposit multiplier: each
+	level's pad pays 2x the last, so clearing a level pays 2x the last one.
+	Upgrade prices are NOT typed in by hand: each upgrade is assigned to the
+	level where you are meant to buy it, and its price is a fixed share of what
+	clearing that level pays. That keeps prices, pit size and multipliers locked
+	together: change FIRST_PIT_SIZE or MULTIPLIER_GROWTH and every price follows.
 
 	In each level you are meant to buy two bag upgrades and one vacuum upgrade,
 	costing 20% + 35% (bags) and 35% (vacuum) of that level's clear payout. That
 	is 90% in total, so the next upgrade is always in reach while you clear the
 	pit, and a little is left over.
 
-	Bags grow about 1.3x per tier (two tiers per level is about 1.7x), a bit
-	faster than the pit (1.5x), so trips per level slowly drop. Vacuums suck
-	1.4x faster per tier, which offsets the bigger pits. Walking gets longer
-	because pits get longer. Together this keeps every level at roughly 3 minutes
-	of play. Run tools/BalanceReport.luau to see the full table.
+	Because the pits don't grow, every upgrade makes you visibly faster: the
+	first pit takes about 3 minutes and the last about 1. Run
+	tools/BalanceReport.luau to see the full table.
 
 	This module is pure Luau (no Roblox APIs), so it can be run outside Studio.
 ]]
@@ -35,10 +33,10 @@ Balance.BALL_VALUE = 1
 
 Balance.LEVEL_COUNT = 7
 -- Multiplies ball counts, bag sizes and vacuum speeds together, so pits look
--- fuller without changing how long anything takes. Prices follow too.
-Balance.BALL_SCALE = 5
-Balance.FIRST_PIT_SIZE = 100 * Balance.BALL_SCALE
-Balance.PIT_GROWTH = 1.5 -- each pit has this many times the balls of the last
+-- full without changing how long anything takes. Prices follow too.
+Balance.BALL_SCALE = 25
+Balance.FIRST_PIT_SIZE = 100 * Balance.BALL_SCALE -- 2,500 balls
+Balance.PIT_GROWTH = 1 -- every pit is the same size with the same ball count
 Balance.MULTIPLIER_GROWTH = 2 -- each deposit pad pays this many times the last
 
 -- Share of a level's first clear payout that each upgrade bought there costs.
@@ -48,6 +46,17 @@ Balance.VACUUM_PRICE_SHARE = 0.35 -- the vacuum upgrade of a level
 
 -- Physical ball size (studs). A Roblox character is about 5 studs tall.
 Balance.BALL_DIAMETER = 0.6
+
+-- Each level's pit has its own ball colour (RGB). Add more if you add levels.
+Balance.LEVEL_COLORS = {
+	{ 255, 80, 90 }, -- 1 red
+	{ 255, 150, 60 }, -- 2 orange
+	{ 255, 215, 60 }, -- 3 yellow
+	{ 120, 210, 70 }, -- 4 green
+	{ 60, 170, 255 }, -- 5 blue
+	{ 150, 100, 230 }, -- 6 purple
+	{ 255, 120, 200 }, -- 7 pink
+}
 
 -- Upgrades ----------------------------------------------------------------
 
@@ -59,33 +68,33 @@ Balance.BALL_DIAMETER = 0.6
 --   pullSpeed: how fast pulled balls fly toward the nozzle (studs/second)
 Balance.VACUUM_STATS = {
 	{ name = "Dusty Mini", suckRate = 2.0, range = 8, pullSpeed = 22 },
-	{ name = "Hand Vac", suckRate = 2.8, range = 10, pullSpeed = 26 },
-	{ name = "Upright", suckRate = 3.9, range = 12, pullSpeed = 30 },
-	{ name = "Canister", suckRate = 5.5, range = 14, pullSpeed = 34 },
-	{ name = "Shop Vac", suckRate = 7.7, range = 16, pullSpeed = 38 },
-	{ name = "Turbo Vac", suckRate = 10.8, range = 19, pullSpeed = 43 },
-	{ name = "Cyclone 9000", suckRate = 15.1, range = 22, pullSpeed = 48 },
-	{ name = "Black Hole", suckRate = 21.1, range = 26, pullSpeed = 55 },
+	{ name = "Hand Vac", suckRate = 2.4, range = 9, pullSpeed = 25 },
+	{ name = "Upright", suckRate = 2.9, range = 10, pullSpeed = 28 },
+	{ name = "Canister", suckRate = 3.5, range = 11, pullSpeed = 31 },
+	{ name = "Shop Vac", suckRate = 4.2, range = 12, pullSpeed = 34 },
+	{ name = "Turbo Vac", suckRate = 5.0, range = 13, pullSpeed = 38 },
+	{ name = "Cyclone 9000", suckRate = 6.0, range = 14, pullSpeed = 42 },
+	{ name = "Black Hole", suckRate = 7.2, range = 16, pullSpeed = 46 },
 }
 
 -- Bags: tier 1 is what you start with. Tiers 2 and 3 are meant to be bought
 -- during level 1, tiers 4 and 5 during level 2, and so on.
 Balance.BAG_STATS = {
 	{ name = "Paper Bag", capacity = 5 },
-	{ name = "Lunch Sack", capacity = 7 },
-	{ name = "Tote", capacity = 9 },
-	{ name = "Backpack", capacity = 12 },
-	{ name = "Duffel", capacity = 15 },
-	{ name = "Laundry Bag", capacity = 20 },
-	{ name = "Hiking Pack", capacity = 25 },
-	{ name = "Big Sack", capacity = 32 },
-	{ name = "Barrel Bag", capacity = 42 },
-	{ name = "Giant Sack", capacity = 55 },
-	{ name = "Tank Bag", capacity = 70 },
-	{ name = "Silo Bag", capacity = 90 },
-	{ name = "Mega Silo", capacity = 115 },
-	{ name = "Pocket Dimension", capacity = 150 },
-	{ name = "Bag of Holding", capacity = 190 },
+	{ name = "Lunch Sack", capacity = 5.75 },
+	{ name = "Tote", capacity = 6.5 },
+	{ name = "Backpack", capacity = 7.5 },
+	{ name = "Duffel", capacity = 8.5 },
+	{ name = "Laundry Bag", capacity = 9.75 },
+	{ name = "Hiking Pack", capacity = 11.25 },
+	{ name = "Big Sack", capacity = 13 },
+	{ name = "Barrel Bag", capacity = 15 },
+	{ name = "Giant Sack", capacity = 17 },
+	{ name = "Tank Bag", capacity = 19.5 },
+	{ name = "Silo Bag", capacity = 22.5 },
+	{ name = "Mega Silo", capacity = 26 },
+	{ name = "Pocket Dimension", capacity = 30 },
+	{ name = "Bag of Holding", capacity = 35 },
 }
 
 -- Movement -------------------------------------------------------------------
@@ -167,7 +176,7 @@ for tier, stats in Balance.BAG_STATS do
 		name = stats.name,
 		price = price,
 		boughtInLevel = level,
-		capacity = stats.capacity * Balance.BALL_SCALE,
+		capacity = roundTo5(stats.capacity * Balance.BALL_SCALE),
 	})
 end
 
