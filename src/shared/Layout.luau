@@ -44,7 +44,7 @@ Layout.EXIT_LENGTH = 14
 -- MIN_PIT_SIDE, and never wider than MAX_PIT_HALF_WIDTH * 2 (longer instead).
 Layout.PIT_FILL_LAYERS = 1.2
 Layout.MIN_PIT_SIDE = 7
-Layout.MAX_PIT_HALF_WIDTH = 10
+Layout.MAX_PIT_HALF_WIDTH = 14
 
 export type Segment = {
 	level: number,

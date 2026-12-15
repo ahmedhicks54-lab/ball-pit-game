@@ -34,7 +34,10 @@ Balance.BALL_VALUE = 1
 -- Levels -------------------------------------------------------------------
 
 Balance.LEVEL_COUNT = 7
-Balance.FIRST_PIT_SIZE = 100
+-- Multiplies ball counts, bag sizes and vacuum speeds together, so pits look
+-- fuller without changing how long anything takes. Prices follow too.
+Balance.BALL_SCALE = 5
+Balance.FIRST_PIT_SIZE = 100 * Balance.BALL_SCALE
 Balance.PIT_GROWTH = 1.5 -- each pit has this many times the balls of the last
 Balance.MULTIPLIER_GROWTH = 2 -- each deposit pad pays this many times the last
 
@@ -44,11 +47,12 @@ Balance.BAG_PRICE_SHARE_SECOND = 0.35 -- second bag upgrade of a level
 Balance.VACUUM_PRICE_SHARE = 0.35 -- the vacuum upgrade of a level
 
 -- Physical ball size (studs). A Roblox character is about 5 studs tall.
-Balance.BALL_DIAMETER = 0.4
+Balance.BALL_DIAMETER = 0.6
 
 -- Upgrades ----------------------------------------------------------------
 
--- Vacuums: tier 1 is what you start with. Tier N (N >= 2) is meant to be
+-- Vacuums: tier 1 is what you start with. suckRate and bag capacity below are
+-- multiplied by BALL_SCALE. Tier N (N >= 2) is meant to be
 -- bought during level N - 1.
 --   suckRate: balls per second the nozzle can swallow
 --   range: how far away (studs) balls start getting pulled in
@@ -119,7 +123,8 @@ end
 
 Balance.Levels = {} :: { LevelInfo }
 for index = 1, Balance.LEVEL_COUNT do
-	local pitSize = roundTo5(Balance.FIRST_PIT_SIZE * Balance.PIT_GROWTH ^ (index - 1))
+	local pitSize = roundTo5(Balance.FIRST_PIT_SIZE * Balance.PIT_GROWTH ^ (index - 1) / Balance.BALL_SCALE)
+		* Balance.BALL_SCALE
 	local multiplier = Balance.MULTIPLIER_GROWTH ^ (index - 1)
 	table.insert(Balance.Levels, {
 		index = index,
@@ -142,7 +147,7 @@ for tier, stats in Balance.VACUUM_STATS do
 		name = stats.name,
 		price = price,
 		boughtInLevel = level,
-		suckRate = stats.suckRate,
+		suckRate = stats.suckRate * Balance.BALL_SCALE,
 		range = stats.range,
 		pullSpeed = stats.pullSpeed,
 	})
@@ -162,7 +167,7 @@ for tier, stats in Balance.BAG_STATS do
 		name = stats.name,
 		price = price,
 		boughtInLevel = level,
-		capacity = stats.capacity,
+		capacity = stats.capacity * Balance.BALL_SCALE,
 	})
 end
 

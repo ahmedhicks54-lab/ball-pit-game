@@ -20,7 +20,7 @@ local Collect = Remotes:WaitForChild("Collect") :: RemoteEvent
 
 local SUCK_DISTANCE = 3 -- balls closer than this to the nozzle get swallowed
 local FLUSH_INTERVAL = 0.15
-local MAX_BATCH = 50
+local MAX_BATCH = 120
 
 local VacuumController = {}
 
@@ -39,7 +39,7 @@ local batches: { [number]: Batch } = {} -- level -> batch
 local overlap = OverlapParams.new()
 overlap.FilterType = Enum.RaycastFilterType.Include
 overlap.FilterDescendantsInstances = { BallManager.Folder }
-overlap.MaxParts = 80
+overlap.MaxParts = 250
 
 local function setActive(on: boolean)
 	if active == on then

@@ -33,7 +33,7 @@ local LevelStateRemote = Remotes:WaitForChild("LevelState") :: RemoteEvent
 local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
 local Buy = Remotes:WaitForChild("Buy") :: RemoteFunction
 
-local MAX_IDS_PER_BATCH = 60
+local MAX_IDS_PER_BATCH = 150
 local RANGE_SLACK = 14 -- extra studs allowed for lag and character size
 local RATE_SLACK = 1.5 -- how much faster than the vacuum's rate we tolerate
 local DEPOSIT_CHECK_INTERVAL = 0.25
