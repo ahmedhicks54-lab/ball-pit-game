@@ -181,6 +181,7 @@ local function step(dt: number)
 				Sounds.play("BallPop", 0.9 + math.random() * 0.3)
 			end
 		else
+			BallManager.release(part)
 			local direction = offset / distance
 			-- Pull harder the closer it gets, and lift low balls so they clear
 			-- the pit rim when you vacuum from outside the pit.

@@ -9,6 +9,11 @@
 
 	The pit right after your unlocked level is shown full but can't be
 	vacuumed (you see it through the red glass).
+
+	Performance: thousands of loose physics balls would lag, so balls are
+	anchored (frozen) while they rest. A ball only gets physics while the
+	vacuum pulls it, while it falls from a pipe, or when a ball under it was
+	taken. Once it lands and stops moving it is frozen again.
 ]]
 
 local Players = game:GetService("Players")
@@ -60,6 +65,9 @@ folder.Parent = workspace
 BallManager.Folder = folder
 
 local pits: { [number]: Pit } = {}
+local wakeParams = OverlapParams.new()
+wakeParams.FilterType = Enum.RaycastFilterType.Include
+wakeParams.FilterDescendantsInstances = { folder }
 local infoByPart: { [Part]: BallInfo } = {}
 
 local function newBall(level: number, id: number, position: Vector3, anchored: boolean): Part
@@ -166,7 +174,7 @@ local function materialize(pit: Pit, pour: boolean)
 					return
 				end
 				if pit.ids[id] and not pit.parts[id] then
-					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1), pit.locked)
+					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1), true)
 				end
 				if index % SPAWNS_PER_FRAME == 0 then
 					RunService.Heartbeat:Wait()
@@ -275,7 +283,21 @@ function BallManager.consume(part: BasePart)
 		pit.ids[info.id] = nil
 		pit.parts[info.id] = nil
 	end
+	local position = part.Position
 	part:Destroy()
+	-- Let the balls resting on top of it fall into the gap.
+	for _, other in workspace:GetPartBoundsInRadius(position, Balance.BALL_DIAMETER * 1.6, wakeParams) do
+		if other.Anchored and other.Position.Y > position.Y + 0.05 and BallManager.getInfo(other) then
+			other.Anchored = false
+		end
+	end
+end
+
+-- Gives a ball physics so it can be pulled (call before setting velocity).
+function BallManager.release(part: BasePart)
+	if part.Anchored then
+		part.Anchored = false
+	end
 end
 
 local function updateMaterialized()
@@ -312,6 +334,7 @@ end
 -- dropped when the bag filled up) after a few seconds.
 local STRAY_SECONDS = 4
 local strayingSince: { [Part]: number } = {}
+local stillCount: { [Part]: number } = {}
 
 local function rescueStrays()
 	local now = os.clock()
@@ -324,6 +347,19 @@ local function rescueStrays()
 		local outside = Layout.distanceToPit(segment, position.X, position.Z) > Balance.BALL_DIAMETER / 2
 		local resting = part.AssemblyLinearVelocity.Magnitude < 2
 		local lost = position.Y < -20 or Layout.distanceToPit(segment, position.X, position.Z) > 40
+		-- Freeze balls that have settled inside the pit (two checks in a row,
+		-- so a ball at the top of a bounce isn't frozen mid-air).
+		if not outside and not lost and part.AssemblyLinearVelocity.Magnitude < 0.3 then
+			local count = (stillCount[part] or 0) + 1
+			if count >= 2 then
+				stillCount[part] = nil
+				part.Anchored = true
+				continue
+			end
+			stillCount[part] = count
+		else
+			stillCount[part] = nil
+		end
 		if outside and resting and not lost then
 			local since = strayingSince[part]
 			if not since then
@@ -347,6 +383,11 @@ local function rescueStrays()
 	for part in strayingSince do
 		if not infoByPart[part] then
 			strayingSince[part] = nil
+		end
+	end
+	for part in stillCount do
+		if not infoByPart[part] then
+			stillCount[part] = nil
 		end
 	end
 end
