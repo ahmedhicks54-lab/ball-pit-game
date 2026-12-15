@@ -10,7 +10,6 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Balance = require(ReplicatedStorage.Shared.Balance)
-local Layout = require(ReplicatedStorage.Shared.Layout)
 local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local ClientState = require(script.Parent.ClientState)
 local BallManager = require(script.Parent.BallManager)
@@ -18,7 +17,8 @@ local BallManager = require(script.Parent.BallManager)
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Collect = Remotes:WaitForChild("Collect") :: RemoteEvent
 
-local SUCK_DISTANCE = 3 -- balls closer than this to the nozzle get swallowed
+local SUCK_DISTANCE = 1.2 -- balls closer than this to the nozzle get swallowed
+local MAX_PULLED = 40 -- at most this many balls fly toward you at once
 local FLUSH_INTERVAL = 0.15
 local MAX_BATCH = 120
 
@@ -137,6 +137,19 @@ local function queuedCount(): number
 	return total
 end
 
+-- Where balls fly to: the tip of the vacuum's nozzle when you hold it,
+-- otherwise a point in front of your chest.
+local function nozzleTip(character: Model, root: BasePart): Vector3
+	local tool = character:FindFirstChild("Vacuum")
+	local handle = tool and tool:FindFirstChild("Handle") :: BasePart?
+	local nozzle = tool and tool:FindFirstChild("Nozzle") :: BasePart?
+	if handle and nozzle then
+		return nozzle.Position + handle.CFrame.LookVector * (nozzle.Size.X / 2)
+	end
+	local look = root.CFrame.LookVector
+	return root.Position + Vector3.new(look.X, 0, look.Z).Unit * 2.5
+end
+
 local function step(dt: number)
 	local state = ClientState.state
 	if not active or not state then
@@ -162,32 +175,47 @@ local function step(dt: number)
 		return
 	end
 
-	local look = root.CFrame.LookVector
-	local nozzle = root.Position + Vector3.new(look.X, 0, look.Z).Unit * 2 - Vector3.new(0, 1.5, 0)
-	local parts = workspace:GetPartBoundsInRadius(nozzle, vacuum.range, overlap)
-	for _, part in parts do
+	local nozzle = nozzleTip(character :: Model, root)
+	local space = state.bagCapacity - bag
+	local found = workspace:GetPartBoundsInRadius(nozzle, vacuum.range, overlap)
+
+	-- Only pull as many balls as the bag still has room for (nearest first),
+	-- so extra balls aren't dragged out of the pit and dropped everywhere.
+	type Candidate = { part: BasePart, info: BallManager.BallInfo, distance: number }
+	local candidates: { Candidate } = {}
+	for _, part in found do
 		local info = BallManager.getInfo(part)
-		if not info then
-			continue
+		if info then
+			table.insert(candidates, { part = part, info = info, distance = (nozzle - part.Position).Magnitude })
 		end
-		local offset = nozzle - part.Position
-		local distance = offset.Magnitude
+	end
+	table.sort(candidates, function(a: Candidate, b: Candidate): boolean
+		return a.distance < b.distance
+	end)
+
+	for index = 1, math.min(#candidates, space, MAX_PULLED) do
+		local candidate = candidates[index]
+		local part = candidate.part
+		local distance = candidate.distance
 		if distance < SUCK_DISTANCE then
 			if tokens >= 1 and bag < state.bagCapacity then
 				tokens -= 1
 				bag += 1
 				BallManager.consume(part)
-				queue(info.level, info.id)
+				queue(candidate.info.level, candidate.info.id)
 				Sounds.play("BallPop", 0.9 + math.random() * 0.3)
+			else
+				-- Waiting its turn: hold it at the nozzle instead of letting it
+				-- fly past.
+				BallManager.release(part)
+				part.AssemblyLinearVelocity = (nozzle - part.Position) * 4
 			end
 		else
 			BallManager.release(part)
-			local direction = offset / distance
-			-- Pull harder the closer it gets, and lift low balls so they clear
-			-- the pit rim when you vacuum from outside the pit.
-			local speed = vacuum.pullSpeed * (0.5 + 0.5 * (1 - distance / vacuum.range))
-			local lift = 4 + math.max(0, Layout.RIM_HEIGHT + 1 - part.Position.Y) * 4
-			part.AssemblyLinearVelocity = direction * speed + Vector3.new(0, lift, 0)
+			-- Steer straight at the nozzle, easing off as it gets close so
+			-- it never overshoots and gets flung away.
+			local speed = math.min(vacuum.pullSpeed, distance * 6)
+			part.AssemblyLinearVelocity = (nozzle - part.Position) / distance * speed
 		end
 	end
 end

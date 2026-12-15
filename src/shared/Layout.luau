@@ -22,7 +22,8 @@ local Layout = {}
 -- Cross-section (Z axis). The playable floor spans FLOOR_MIN_Z..FLOOR_MAX_Z.
 Layout.FLOOR_MIN_Z = -30
 Layout.FLOOR_MAX_Z = 20
-Layout.RIM_HEIGHT = 1.2
+Layout.PIT_DEPTH = 2.5 -- the pit is sunk this far into the floor
+Layout.RIM_HEIGHT = 0.6 -- how far the pit walls stick up above the floor
 Layout.RIM_THICKNESS = 0.6
 Layout.PIPE_HEIGHT = 8
 Layout.PIPE_RADIUS = 1
@@ -42,7 +43,7 @@ Layout.EXIT_LENGTH = 14
 
 -- Pit size: big enough for its balls at this depth, never smaller than
 -- MIN_PIT_SIDE, and never wider than MAX_PIT_HALF_WIDTH * 2 (longer instead).
-Layout.PIT_FILL_LAYERS = 1.2
+Layout.PIT_FILL_LAYERS = 2.5
 Layout.MIN_PIT_SIDE = 7
 Layout.MAX_PIT_HALF_WIDTH = 14
 

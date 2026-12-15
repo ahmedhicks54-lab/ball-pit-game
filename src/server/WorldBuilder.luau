@@ -116,18 +116,32 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	-- and need the pit to exist.
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 
-	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
-	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
 	local length = segment.endX - segment.startX
 
-	-- Floor
-	makePart({
-		Name = "Floor",
-		Size = Vector3.new(length, 1, floorWidth),
-		Position = Vector3.new(segment.startX + length / 2, -0.5, floorCenterZ),
-		Color = COLORS.floor,
-		Parent = model,
-	})
+	-- Floor, with a hole cut out for the sunken pit.
+	local half = segment.pitHalfWidth
+	local t = Layout.RIM_THICKNESS
+	local holeStartX = segment.pitStartX - t
+	local holeEndX = segment.pitEndX + t
+	local holeHalfZ = half + t
+	local floorPieces = {
+		-- before and after the pit, full width
+		{ segment.startX, holeStartX, Layout.FLOOR_MIN_Z, Layout.FLOOR_MAX_Z },
+		{ holeEndX, segment.endX, Layout.FLOOR_MIN_Z, Layout.FLOOR_MAX_Z },
+		-- beside the pit
+		{ holeStartX, holeEndX, Layout.FLOOR_MIN_Z, -holeHalfZ },
+		{ holeStartX, holeEndX, holeHalfZ, Layout.FLOOR_MAX_Z },
+	}
+	for _, piece in floorPieces do
+		local x0, x1, z0, z1 = piece[1], piece[2], piece[3], piece[4]
+		makePart({
+			Name = "Floor",
+			Size = Vector3.new(x1 - x0, 1, z1 - z0),
+			Position = Vector3.new((x0 + x1) / 2, -0.5, (z0 + z1) / 2),
+			Color = COLORS.floor,
+			Parent = model,
+		})
+	end
 	-- Lobby tint
 	makePart({
 		Name = "LobbyFloor",
@@ -142,24 +156,25 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 		Parent = model,
 	})
 
-	-- Pit: a coloured floor and four rim walls.
-	local half = segment.pitHalfWidth
+	-- Pit: sunk PIT_DEPTH into the floor, with walls that stick up a little
+	-- (RIM_HEIGHT) above the floor. Low enough to walk or jump over.
 	local innerZ = half * 2
-	local t = Layout.RIM_THICKNESS
+	local depth = Layout.PIT_DEPTH
 	local h = Layout.RIM_HEIGHT
 	makePart({
 		Name = "PitFloor",
-		Size = Vector3.new(segment.pitLength, 0.1, innerZ),
-		Position = Vector3.new(segment.pitCenterX, 0.05, 0),
+		Size = Vector3.new(segment.pitLength + t * 2, 1, innerZ + t * 2),
+		Position = Vector3.new(segment.pitCenterX, -depth - 0.5, 0),
 		Color = COLORS.pitFloor,
-		CanCollide = false,
 		Parent = model,
 	})
+	local wallHeight = depth + h
+	local wallY = (h - depth) / 2
 	local rimSpecs = {
-		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, -(half + t / 2)) },
-		{ Vector3.new(segment.pitLength + t * 2, h, t), Vector3.new(segment.pitCenterX, h / 2, half + t / 2) },
-		{ Vector3.new(t, h, innerZ), Vector3.new(segment.pitStartX - t / 2, h / 2, 0) },
-		{ Vector3.new(t, h, innerZ), Vector3.new(segment.pitEndX + t / 2, h / 2, 0) },
+		{ Vector3.new(segment.pitLength + t * 2, wallHeight, t), Vector3.new(segment.pitCenterX, wallY, -(half + t / 2)) },
+		{ Vector3.new(segment.pitLength + t * 2, wallHeight, t), Vector3.new(segment.pitCenterX, wallY, half + t / 2) },
+		{ Vector3.new(t, wallHeight, innerZ), Vector3.new(segment.pitStartX - t / 2, wallY, 0) },
+		{ Vector3.new(t, wallHeight, innerZ), Vector3.new(segment.pitEndX + t / 2, wallY, 0) },
 	}
 	for i, spec in rimSpecs do
 		makePart({

@@ -103,7 +103,7 @@ local function gridPosition(segment: Layout.Segment, index: number): Vector3
 	local jitter = d * 0.08
 	return Vector3.new(
 		segment.pitStartX + d / 2 + ix * d + (math.random() - 0.5) * jitter,
-		d / 2 + 0.15 + layer * d,
+		-Layout.PIT_DEPTH + d / 2 + 0.05 + layer * d,
 		-segment.pitHalfWidth + d / 2 + iz * d + (math.random() - 0.5) * jitter
 	)
 end
