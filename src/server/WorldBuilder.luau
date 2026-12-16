@@ -253,7 +253,7 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	padText.TextScaled = true
 	padText.TextColor3 = Color3.new(1, 1, 1)
 	padText.TextStrokeTransparency = 0.3
-	padText.Text = `DEPOSIT  x{level.multiplier}`
+	padText.Text = `DEPOSIT  {Balance.formatMultiplier(level.multiplier)}`
 	padText.Parent = billboard
 	billboard.Parent = pad
 

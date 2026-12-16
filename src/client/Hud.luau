@@ -31,14 +31,7 @@ local Hud = {}
 
 local player = Players.LocalPlayer
 
-local function formatNumber(n: number): string
-	local s = tostring(math.floor(n))
-	local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
-	if formatted:sub(1, 1) == "," then
-		formatted = formatted:sub(2)
-	end
-	return formatted
-end
+local formatNumber = Balance.formatNumber
 
 local function corner(parent: Instance, radius: number)
 	local c = Instance.new("UICorner")
@@ -228,7 +221,7 @@ local function vacuumItems(): { ShopItem }
 			tier = v.tier,
 			name = v.name,
 			price = v.price,
-			detail = `{v.suckRate} balls/s · {v.range} stud range`,
+			detail = `{v.suckRate} balls/s · {v.range} stud reach`,
 		})
 	end
 	return items
@@ -248,6 +241,7 @@ local function bagItems(): { ShopItem }
 end
 
 local buying = false
+local SHOP_LOOKAHEAD = 4
 
 local function fillColumn(list: ScrollingFrame, track: string, items: { ShopItem }, ownedTier: number, coins: number)
 	for _, child in list:GetChildren() do
@@ -255,7 +249,11 @@ local function fillColumn(list: ScrollingFrame, track: string, items: { ShopItem
 			child:Destroy()
 		end
 	end
+	-- Show the item you own and the next few, not all 100+ tiers.
 	for _, item in items do
+		if item.tier < ownedTier or item.tier > ownedTier + SHOP_LOOKAHEAD then
+			continue
+		end
 		local row = Instance.new("Frame")
 		row.LayoutOrder = item.tier
 		row.Size = UDim2.new(1, -10, 0, 58)

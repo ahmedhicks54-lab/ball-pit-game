@@ -30,10 +30,10 @@ local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local LevelStateRemote = Remotes:WaitForChild("LevelState") :: RemoteEvent
 local CollectRejected = Remotes:WaitForChild("CollectRejected") :: RemoteEvent
 
--- One colour per level, from Balance.LEVEL_COLORS.
+-- One colour per level (see Balance.COLOR_*).
 local function levelColor(level: number): Color3
-	local rgb = Balance.LEVEL_COLORS[((level - 1) % #Balance.LEVEL_COLORS) + 1]
-	return Color3.fromRGB(rgb[1], rgb[2], rgb[3])
+	local info = Balance.Levels[level]
+	return Color3.fromHSV(info.hue, Balance.COLOR_SATURATION, Balance.COLOR_VALUE)
 end
 local BALL_PHYSICS = PhysicalProperties.new(0.4, 0.4, 0.35, 1, 1)
 local MATERIALIZE_DISTANCE = 20 -- studs past a segment's ends

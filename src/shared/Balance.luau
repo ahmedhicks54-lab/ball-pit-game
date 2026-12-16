@@ -4,22 +4,22 @@
 
 	The idea in one paragraph
 	-------------------------
-	Every level has the same big pit with the same number of balls (each
-	level in its own colour). What changes is the deposit multiplier: each
-	level's pad pays 2x the last, so clearing a level pays 2x the last one.
-	Upgrade prices are NOT typed in by hand: each upgrade is assigned to the
-	level where you are meant to buy it, and its price is a fixed share of what
-	clearing that level pays. That keeps prices, pit size and multipliers locked
-	together: change FIRST_PIT_SIZE or MULTIPLIER_GROWTH and every price follows.
+	There are 100 levels. Each pit has a few more balls than the last
+	(PIT_GROWTH_PER_LEVEL), and each level's deposit pad pays a bit more than
+	the last (MULTIPLIER_GROWTH, rounded to friendly numbers). Upgrade prices
+	are NOT typed in by hand: each upgrade is assigned to the level where you
+	are meant to buy it, and its price is a fixed share of what clearing that
+	level's pit pays. That keeps prices, pit sizes and multipliers locked
+	together: change any knob and every price follows.
 
 	In each level you are meant to buy two bag upgrades and one vacuum upgrade,
 	costing 20% + 35% (bags) and 35% (vacuum) of that level's clear payout. That
 	is 90% in total, so the next upgrade is always in reach while you clear the
 	pit, and a little is left over.
 
-	Because the pits don't grow, every upgrade makes you visibly faster: the
-	first pit takes about 3 minutes and the last about 1. Run
-	tools/BalanceReport.luau to see the full table.
+	Vacuums and bags are generated tiers (one vacuum and two bags per level).
+	They improve a few percent per tier, a little faster than pits grow, so you
+	slowly get quicker. Run tools/BalanceReport.luau to see the full table.
 
 	This module is pure Luau (no Roblox APIs), so it can be run outside Studio.
 ]]
@@ -31,13 +31,10 @@ Balance.BALL_VALUE = 1
 
 -- Levels -------------------------------------------------------------------
 
-Balance.LEVEL_COUNT = 7
--- Multiplies ball counts, bag sizes and vacuum speeds together, so pits look
--- full without changing how long anything takes. Prices follow too.
-Balance.BALL_SCALE = 25
-Balance.FIRST_PIT_SIZE = 100 * Balance.BALL_SCALE -- 2,500 balls
-Balance.PIT_GROWTH = 1 -- every pit is the same size with the same ball count
-Balance.MULTIPLIER_GROWTH = 2 -- each deposit pad pays this many times the last
+Balance.LEVEL_COUNT = 100
+Balance.FIRST_PIT_SIZE = 2500 -- balls in the level 1 pit
+Balance.PIT_GROWTH_PER_LEVEL = 25 -- each pit has this many more balls than the last
+Balance.MULTIPLIER_GROWTH = 1.15 -- each deposit pad pays about this many times the last
 
 -- Share of a level's first clear payout that each upgrade bought there costs.
 Balance.BAG_PRICE_SHARE_FIRST = 0.20 -- first bag upgrade of a level
@@ -47,59 +44,54 @@ Balance.VACUUM_PRICE_SHARE = 0.35 -- the vacuum upgrade of a level
 -- Physical ball size (studs). A Roblox character is about 5 studs tall.
 Balance.BALL_DIAMETER = 0.6
 
--- Each level's pit has its own ball colour (RGB). Add more if you add levels.
-Balance.LEVEL_COLORS = {
-	{ 255, 80, 90 }, -- 1 red
-	{ 255, 150, 60 }, -- 2 orange
-	{ 255, 215, 60 }, -- 3 yellow
-	{ 120, 210, 70 }, -- 4 green
-	{ 60, 170, 255 }, -- 5 blue
-	{ 150, 100, 230 }, -- 6 purple
-	{ 255, 120, 200 }, -- 7 pink
-}
+-- Each level's balls are one colour. Hues step around the colour wheel by
+-- the golden ratio, so neighbouring levels always look clearly different.
+Balance.COLOR_SATURATION = 0.75
+Balance.COLOR_VALUE = 1
 
 -- Upgrades ----------------------------------------------------------------
 
--- Vacuums: tier 1 is what you start with. suckRate and bag capacity below are
--- multiplied by BALL_SCALE. Tier N (N >= 2) is meant to be
--- bought during level N - 1.
---   suckRate: balls per second the nozzle can swallow
---   range: how far away (studs) balls start getting pulled in
---   pullSpeed: how fast pulled balls fly toward the nozzle (studs/second)
-Balance.VACUUM_STATS = {
-	{ name = "Dusty Mini", suckRate = 2.0, range = 8, pullSpeed = 22 },
-	{ name = "Hand Vac", suckRate = 2.4, range = 9, pullSpeed = 25 },
-	{ name = "Upright", suckRate = 2.9, range = 10, pullSpeed = 28 },
-	{ name = "Canister", suckRate = 3.5, range = 11, pullSpeed = 31 },
-	{ name = "Shop Vac", suckRate = 4.2, range = 12, pullSpeed = 34 },
-	{ name = "Turbo Vac", suckRate = 5.0, range = 13, pullSpeed = 38 },
-	{ name = "Cyclone 9000", suckRate = 6.0, range = 14, pullSpeed = 42 },
-	{ name = "Black Hole", suckRate = 7.2, range = 16, pullSpeed = 46 },
+-- Vacuum tier 1 is what you start with. Tier N (N >= 2) is meant to be bought
+-- during level N - 1.
+Balance.VACUUM_START_SUCK_RATE = 50 -- balls per second the nozzle swallows
+Balance.VACUUM_SUCK_GROWTH = 1.02 -- per tier
+Balance.VACUUM_START_RANGE = 8 -- studs; balls closer than this get pulled
+Balance.VACUUM_MAX_RANGE = 20 -- range at the last tier
+Balance.VACUUM_START_PULL_SPEED = 22 -- studs/second balls fly toward you
+Balance.VACUUM_MAX_PULL_SPEED = 50
+Balance.VACUUM_NAMES = {
+	"Dusty Mini",
+	"Hand Vac",
+	"Upright",
+	"Canister",
+	"Shop Vac",
+	"Turbo Vac",
+	"Cyclone",
+	"Hurricane",
+	"Tornado",
+	"Black Hole",
 }
 
--- Bags: tier 1 is what you start with. Tiers 2 and 3 are meant to be bought
+-- Bag tier 1 is what you start with. Tiers 2 and 3 are meant to be bought
 -- during level 1, tiers 4 and 5 during level 2, and so on.
-Balance.BAG_STATS = {
-	{ name = "Paper Bag", capacity = 5 },
-	{ name = "Lunch Sack", capacity = 5.75 },
-	{ name = "Tote", capacity = 6.5 },
-	{ name = "Backpack", capacity = 7.5 },
-	{ name = "Duffel", capacity = 8.5 },
-	{ name = "Laundry Bag", capacity = 9.75 },
-	{ name = "Hiking Pack", capacity = 11.25 },
-	{ name = "Big Sack", capacity = 13 },
-	{ name = "Barrel Bag", capacity = 15 },
-	{ name = "Giant Sack", capacity = 17 },
-	{ name = "Tank Bag", capacity = 19.5 },
-	{ name = "Silo Bag", capacity = 22.5 },
-	{ name = "Mega Silo", capacity = 26 },
-	{ name = "Pocket Dimension", capacity = 30 },
-	{ name = "Bag of Holding", capacity = 35 },
+Balance.BAG_START_CAPACITY = 125
+Balance.BAG_GROWTH = 1.012 -- per tier (two tiers per level)
+Balance.BAG_NAMES = {
+	"Paper Bag",
+	"Tote",
+	"Backpack",
+	"Duffel",
+	"Laundry Bag",
+	"Hiking Pack",
+	"Barrel Bag",
+	"Tank Bag",
+	"Silo Bag",
+	"Bag of Holding",
 }
 
 -- Movement -------------------------------------------------------------------
 
-Balance.CONVEYOR_SPEED = 40 -- studs/second; walking is 16
+Balance.CONVEYOR_SPEED = 60 -- studs/second; walking is 16
 
 -- Derived values (do not edit below; change the knobs above) ---------------
 
@@ -108,75 +100,117 @@ export type LevelInfo = {
 	pitSize: number,
 	multiplier: number,
 	clearPayout: number,
+	hue: number, -- 0..1, the colour of this level's balls
 }
 
-export type UpgradeInfo = {
+export type VacuumInfo = {
 	tier: number,
 	name: string,
 	price: number, -- 0 for tier 1
 	boughtInLevel: number?, -- the level this upgrade is meant for
+	suckRate: number,
+	range: number,
+	pullSpeed: number,
 }
 
--- Rounds to a "nice" price: two significant figures (e.g. 2720 -> 2700).
-local function nicePrice(value: number): number
-	if value < 100 then
-		return math.max(1, math.floor(value / 5 + 0.5) * 5)
+export type BagInfo = {
+	tier: number,
+	name: string,
+	price: number,
+	boughtInLevel: number?,
+	capacity: number,
+}
+
+-- Rounds to two significant figures (e.g. 2720 -> 2700, 1.234 -> 1.2).
+local function twoFigures(value: number): number
+	if value <= 0 then
+		return 0
 	end
 	local magnitude = 10 ^ (math.floor(math.log10(value)) - 1)
 	return math.floor(value / magnitude + 0.5) * magnitude
+end
+
+local function nicePrice(value: number): number
+	if value < 100 then
+		return math.max(5, math.floor(value / 5 + 0.5) * 5)
+	end
+	return twoFigures(value)
 end
 
 local function roundTo5(value: number): number
 	return math.floor(value / 5 + 0.5) * 5
 end
 
+-- "Hand Vac III", "Cyclone VII", ... spreads the names evenly over the tiers.
+local ROMAN = {
+	"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
+	"XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI",
+}
+local function tierName(names: { string }, tier: number, tierCount: number): string
+	local perName = math.ceil(tierCount / #names)
+	local nameIndex = math.min(#names, (tier - 1) // perName + 1)
+	local mark = (tier - 1) % perName + 1
+	return `{names[nameIndex]} {ROMAN[mark] or tostring(mark)}`
+end
+
+local GOLDEN = 0.618033988749895
+
 Balance.Levels = {} :: { LevelInfo }
 for index = 1, Balance.LEVEL_COUNT do
-	local pitSize = roundTo5(Balance.FIRST_PIT_SIZE * Balance.PIT_GROWTH ^ (index - 1) / Balance.BALL_SCALE)
-		* Balance.BALL_SCALE
-	local multiplier = Balance.MULTIPLIER_GROWTH ^ (index - 1)
+	local pitSize = Balance.FIRST_PIT_SIZE + Balance.PIT_GROWTH_PER_LEVEL * (index - 1)
+	local multiplier = twoFigures(Balance.MULTIPLIER_GROWTH ^ (index - 1))
+	if multiplier >= 10 then
+		multiplier = math.floor(multiplier + 0.5)
+	end
 	table.insert(Balance.Levels, {
 		index = index,
 		pitSize = pitSize,
 		multiplier = multiplier,
 		clearPayout = pitSize * multiplier * Balance.BALL_VALUE,
+		hue = ((index - 1) * GOLDEN) % 1,
 	})
 end
 
-Balance.Vacuums = {} :: { UpgradeInfo & { suckRate: number, range: number, pullSpeed: number } }
-for tier, stats in Balance.VACUUM_STATS do
+local function payoutOf(level: number): number
+	return Balance.Levels[math.clamp(level, 1, Balance.LEVEL_COUNT)].clearPayout
+end
+
+-- One vacuum per level, plus the starting one.
+local vacuumCount = Balance.LEVEL_COUNT + 1
+Balance.Vacuums = {} :: { VacuumInfo }
+for tier = 1, vacuumCount do
 	local level = if tier >= 2 then tier - 1 else nil
-	local price = 0
-	if level then
-		local payoutLevel = math.min(level, Balance.LEVEL_COUNT)
-		price = nicePrice(Balance.Levels[payoutLevel].clearPayout * Balance.VACUUM_PRICE_SHARE)
-	end
+	local t = (tier - 1) / (vacuumCount - 1)
 	table.insert(Balance.Vacuums, {
 		tier = tier,
-		name = stats.name,
-		price = price,
+		name = tierName(Balance.VACUUM_NAMES, tier, vacuumCount),
+		price = if level then nicePrice(payoutOf(level) * Balance.VACUUM_PRICE_SHARE) else 0,
 		boughtInLevel = level,
-		suckRate = stats.suckRate * Balance.BALL_SCALE,
-		range = stats.range,
-		pullSpeed = stats.pullSpeed,
+		suckRate = math.floor(Balance.VACUUM_START_SUCK_RATE * Balance.VACUUM_SUCK_GROWTH ^ (tier - 1) + 0.5),
+		range = math.floor(
+			(Balance.VACUUM_START_RANGE + (Balance.VACUUM_MAX_RANGE - Balance.VACUUM_START_RANGE) * t) * 10 + 0.5
+		) / 10,
+		pullSpeed = Balance.VACUUM_START_PULL_SPEED
+			+ (Balance.VACUUM_MAX_PULL_SPEED - Balance.VACUUM_START_PULL_SPEED) * t,
 	})
 end
 
-Balance.Bags = {} :: { UpgradeInfo & { capacity: number } }
-for tier, stats in Balance.BAG_STATS do
+-- Two bags per level, plus the starting one.
+local bagCount = Balance.LEVEL_COUNT * 2 + 1
+Balance.Bags = {} :: { BagInfo }
+for tier = 1, bagCount do
 	local level = if tier >= 2 then tier // 2 else nil
 	local price = 0
 	if level then
 		local share = if tier % 2 == 0 then Balance.BAG_PRICE_SHARE_FIRST else Balance.BAG_PRICE_SHARE_SECOND
-		local payoutLevel = math.min(level, Balance.LEVEL_COUNT)
-		price = nicePrice(Balance.Levels[payoutLevel].clearPayout * share)
+		price = nicePrice(payoutOf(level) * share)
 	end
 	table.insert(Balance.Bags, {
 		tier = tier,
-		name = stats.name,
+		name = tierName(Balance.BAG_NAMES, tier, bagCount),
 		price = price,
 		boughtInLevel = level,
-		capacity = roundTo5(stats.capacity * Balance.BALL_SCALE),
+		capacity = roundTo5(Balance.BAG_START_CAPACITY * Balance.BAG_GROWTH ^ (tier - 1)),
 	})
 end
 
@@ -184,12 +218,43 @@ function Balance.getLevel(index: number): LevelInfo?
 	return Balance.Levels[index]
 end
 
-function Balance.getVacuum(tier: number)
+function Balance.getVacuum(tier: number): VacuumInfo
 	return Balance.Vacuums[math.clamp(tier, 1, #Balance.Vacuums)]
 end
 
-function Balance.getBag(tier: number)
+function Balance.getBag(tier: number): BagInfo
 	return Balance.Bags[math.clamp(tier, 1, #Balance.Bags)]
+end
+
+-- Short, readable numbers: 950, 12,400, 1.2M, 35B ...
+local SUFFIXES = { "K", "M", "B", "T", "Qa", "Qi" }
+function Balance.formatNumber(n: number): string
+	n = math.floor(n)
+	if n < 100000 then
+		local s = tostring(n)
+		local formatted = s:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+		if formatted:sub(1, 1) == "," then
+			formatted = formatted:sub(2)
+		end
+		return formatted
+	end
+	local index = 0
+	local value = n
+	while value >= 1000 and index < #SUFFIXES do
+		value /= 1000
+		index += 1
+	end
+	local text = if value >= 100 then string.format("%d", math.floor(value)) else string.format("%.1f", value)
+	text = (text:gsub("%.0$", ""))
+	return text .. SUFFIXES[index]
+end
+
+function Balance.formatMultiplier(m: number): string
+	if m >= 1000 then
+		return "x" .. Balance.formatNumber(m)
+	end
+	local text = string.format("%.2f", m):gsub("0+$", ""):gsub("%.$", "")
+	return "x" .. text
 end
 
 return Balance
