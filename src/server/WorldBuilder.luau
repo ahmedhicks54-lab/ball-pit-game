@@ -194,9 +194,24 @@ local function addShell(parent: Instance, startX: number, length: number, pillar
 	end
 end
 
--- The red leather cushion around a pit: padded walls with a round bolster
--- on top and round corner posts.
+-- Each pit's cushion is the colour of its balls, nudged round the colour
+-- wheel and made deeper so the balls stand out against it.
+local CUSHION_HUE_SHIFT = 0.07
+local CUSHION_SATURATION = 0.85
+local CUSHION_VALUE = 0.55
+
+local function cushionColors(level: number): (Color3, Color3, Color3)
+	local info = Balance.Levels[level]
+	local hue = ((if info then info.hue else 0) + CUSHION_HUE_SHIFT) % 1
+	return Color3.fromHSV(hue, CUSHION_SATURATION, CUSHION_VALUE),
+		Color3.fromHSV(hue, CUSHION_SATURATION * 0.9, CUSHION_VALUE + 0.12),
+		Color3.fromHSV(hue, CUSHION_SATURATION * 0.6, CUSHION_VALUE * 0.55)
+end
+
+-- The leather cushion around a pit: padded walls with a round bolster on
+-- top and round corner posts.
 local function buildCushion(segment: Layout.Segment, model: Instance)
+	local cushion, cushionTop, pitMat = cushionColors(segment.level)
 	local half = segment.pitHalfWidth
 	local t = Layout.RIM_THICKNESS
 	local h = Layout.RIM_HEIGHT
@@ -208,7 +223,7 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 		Name = "PitMat",
 		Size = Vector3.new(segment.pitLength, 0.1, half * 2),
 		Position = Vector3.new(cx, 0.05, 0),
-		Color = COLORS.pitMat,
+		Color = pitMat,
 		Material = M.Fabric,
 		CanCollide = false,
 		Parent = model,
@@ -228,7 +243,7 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 			Name = "Cushion" .. i,
 			Size = Vector3.new(sx, h, sz),
 			Position = Vector3.new(px, h / 2, pz),
-			Color = COLORS.cushion,
+			Color = cushion,
 			Material = M.Leather,
 			Parent = model,
 		})
@@ -238,7 +253,7 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 			Shape = Enum.PartType.Cylinder,
 			Size = Vector3.new(bolsterLength, t, t),
 			CFrame = CFrame.new(px, h, pz) * (if alongX then CFrame.identity else CFrame.Angles(0, math.rad(90), 0)),
-			Color = COLORS.cushionTop,
+			Color = cushionTop,
 			Material = M.Leather,
 			Parent = model,
 		})
@@ -250,7 +265,7 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 				Shape = Enum.PartType.Cylinder,
 				Size = Vector3.new(h, t * 1.15, t * 1.15),
 				CFrame = CFrame.new(x, h / 2, z) * CFrame.Angles(0, 0, math.rad(90)),
-				Color = COLORS.cushion,
+				Color = cushion,
 				Material = M.Leather,
 				Parent = model,
 			})
@@ -259,7 +274,7 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 				Shape = Enum.PartType.Ball,
 				Size = Vector3.one * t * 1.15,
 				Position = Vector3.new(x, h, z),
-				Color = COLORS.cushionTop,
+				Color = cushionTop,
 				Material = M.Leather,
 				Parent = model,
 			})
@@ -270,7 +285,7 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 		Name = "Step",
 		Size = Vector3.new(1.6, h / 2, 5),
 		Position = Vector3.new(segment.pitStartX - t - 0.8, h / 4, 0),
-		Color = COLORS.cushion,
+		Color = cushion,
 		Material = M.Leather,
 		Parent = model,
 	})

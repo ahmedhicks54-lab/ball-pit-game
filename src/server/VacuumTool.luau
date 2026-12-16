@@ -104,6 +104,8 @@ local function finish(part: BasePart, handle: BasePart, parent: Instance)
 	part.CastShadow = false
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
+	-- The handle keeps CanTouch on; tools rely on their handle being normal.
+	part.CanTouch = part == handle
 	if part ~= handle then
 		local weld = Instance.new("WeldConstraint")
 		weld.Part0 = handle
@@ -321,8 +323,18 @@ local function giveTool(player: Player, character: Model)
 		end
 	end
 
-	local tool = buildTool(tier)
+	local ok, built = pcall(buildTool, tier)
+	if not ok then
+		warn(`[VacuumTool] building vacuum tier {tier} failed: {built}`)
+		ok, built = pcall(buildTool, 1)
+	end
+	if not ok then
+		warn(`[VacuumTool] building the starter vacuum failed too: {built}`)
+		return
+	end
+	local tool = built :: Tool
 	tool.Parent = backpack
+	print(`[VacuumTool] gave {player.Name} the {tool.ToolTip}`)
 	task.defer(function()
 		if humanoid.Parent and tool.Parent == backpack then
 			humanoid:EquipTool(tool)
@@ -332,9 +344,24 @@ end
 
 local function onCharacterAdded(player: Player, character: Model)
 	local humanoid = character:WaitForChild("Humanoid", 10)
+	-- Roblox swaps in a fresh Backpack around spawning; give it a moment so
+	-- the vacuum doesn't land in the old one that's about to be removed.
+	task.wait(0.1)
 	local backpack = player:WaitForChild("Backpack", 10)
 	if humanoid and backpack and character.Parent then
 		giveTool(player, character)
+	end
+end
+
+-- Safety net: every couple of seconds make sure every living character has
+-- a vacuum, in hand or in the backpack, and hand one out if not.
+local function ensureEveryoneHasOne()
+	for _, player in Players:GetPlayers() do
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		if character and character.Parent and humanoid and humanoid.Health > 0 then
+			giveTool(player, character)
+		end
 	end
 end
 
@@ -357,6 +384,12 @@ function VacuumTool.start()
 	for _, player in Players:GetPlayers() do
 		onPlayer(player)
 	end
+	task.spawn(function()
+		while true do
+			task.wait(2)
+			ensureEveryoneHasOne()
+		end
+	end)
 end
 
 return VacuumTool
