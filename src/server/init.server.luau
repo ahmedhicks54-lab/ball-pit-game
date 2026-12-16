@@ -5,8 +5,10 @@ local WorldBuilder = require(script.WorldBuilder)
 local PlayerData = require(script.PlayerData)
 local GameService = require(script.GameService)
 local VacuumTool = require(script.VacuumTool)
+local Passes = require(script.Passes)
 
 WorldBuilder.build()
 GameService.start() -- listens for loaded profiles, so start it before PlayerData
 VacuumTool.start()
+Passes.start() -- creator items (game passes)
 PlayerData.start()

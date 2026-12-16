@@ -89,7 +89,8 @@ local function sanitize(raw: any): SaveData
 	data.unlockedLevel = asInt(raw.unlockedLevel, 1, 1, Balance.LEVEL_COUNT)
 	local pitSize = Balance.Levels[data.unlockedLevel].pitSize
 	data.frontierCollected = asInt(raw.frontierCollected, 0, 0, pitSize - 1)
-	data.bag = asInt(raw.bag, 0, 0, Balance.getBag(data.bagTier).capacity)
+	-- Infinite Bag owners can carry more than their bag tier holds.
+	data.bag = asInt(raw.bag, 0, 0, Balance.INFINITE_BAG_CAPACITY)
 	data.completed = raw.completed == true and data.unlockedLevel == Balance.LEVEL_COUNT
 	if data.completed then
 		data.frontierCollected = 0

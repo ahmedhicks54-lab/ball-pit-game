@@ -8,6 +8,8 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
+local Balance = require(ReplicatedStorage.Shared.Balance)
+local Monetization = require(ReplicatedStorage.Shared.Monetization)
 local VacuumModel = require(ReplicatedStorage.Shared.VacuumModel)
 
 local VacuumTool = {}
@@ -23,13 +25,15 @@ local function giveTool(player: Player, character: Model)
 	if not humanoid or not backpack then
 		return
 	end
-	local tier = currentTier(player)
+	local gold = player:GetAttribute(Monetization.HEAVENLY_ATTRIBUTE) == true
+	-- The Heavenly Vacuum is the top model in gold.
+	local tier = if gold then #Balance.Vacuums else currentTier(player)
 
 	-- Swap out an older vacuum.
 	for _, container in { character, backpack } do
 		for _, child in container:GetChildren() do
 			if child:IsA("Tool") and child.Name == "Vacuum" then
-				if child:GetAttribute("Tier") == tier then
+				if child:GetAttribute("Tier") == tier and child:GetAttribute("Gold") == gold then
 					return
 				end
 				child:Destroy()
@@ -37,10 +41,10 @@ local function giveTool(player: Player, character: Model)
 		end
 	end
 
-	local ok, built = pcall(VacuumModel.build, tier)
+	local ok, built = pcall(VacuumModel.build, tier, gold)
 	if not ok then
 		warn(`[VacuumTool] building vacuum tier {tier} failed: {built}`)
-		ok, built = pcall(VacuumModel.build, 1)
+		ok, built = pcall(VacuumModel.build, 1, false)
 	end
 	if not ok then
 		warn(`[VacuumTool] building the starter vacuum failed too: {built}`)
@@ -84,12 +88,14 @@ function VacuumTool.start()
 		player.CharacterAdded:Connect(function(character)
 			onCharacterAdded(player, character)
 		end)
-		player:GetAttributeChangedSignal("VacuumTier"):Connect(function()
-			local character = player.Character
-			if character and character.Parent then
-				giveTool(player, character)
-			end
-		end)
+		for _, attribute in { "VacuumTier", Monetization.HEAVENLY_ATTRIBUTE } do
+			player:GetAttributeChangedSignal(attribute):Connect(function()
+				local character = player.Character
+				if character and character.Parent then
+					giveTool(player, character)
+				end
+			end)
+		end
 		if player.Character then
 			task.spawn(onCharacterAdded, player, player.Character)
 		end

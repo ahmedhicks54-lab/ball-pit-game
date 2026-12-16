@@ -17,6 +17,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Balance = require(ReplicatedStorage.Shared.Balance)
+local Monetization = require(ReplicatedStorage.Shared.Monetization)
 local ClientState = require(script.Parent.ClientState)
 local VacuumController = require(script.Parent.VacuumController)
 
@@ -208,6 +209,7 @@ type Bag = {
 	topBalls: { { part: Part, weld: Weld, x: number, z: number, phase: number } },
 	inner: Vector3,
 	tier: number,
+	gold: boolean,
 }
 
 local bag: Bag? = nil
@@ -215,7 +217,15 @@ local shownFraction = 0
 local fillColor = EMPTY_COLOR
 local targetColor = EMPTY_COLOR
 
+local function hasInfiniteBag(): boolean
+	return player:GetAttribute(Monetization.INFINITE_ATTRIBUTE) == true
+end
+
+-- The Infinite Bag is the biggest bag, in gold.
 local function bagTier(): number
+	if hasInfiniteBag() then
+		return #Balance.Bags
+	end
 	local tier = player:GetAttribute("BagTier")
 	return if typeof(tier) == "number" then tier else 1
 end
@@ -264,11 +274,13 @@ local function buildBag(character: Model)
 	local model = Instance.new("Model")
 	model.Name = "VacuumBag"
 
-	local black = Color3.fromRGB(22, 22, 26)
-	local red = Color3.fromRGB(215, 28, 40)
+	local gold = hasInfiniteBag()
+	local black = if gold then Color3.fromRGB(255, 196, 40) else Color3.fromRGB(22, 22, 26)
+	local red = if gold then Color3.fromRGB(255, 236, 140) else Color3.fromRGB(215, 28, 40)
+	local frameMaterial = if gold then Enum.Material.Foil else Enum.Material.SmoothPlastic
 
 	-- Clear body. Sits on your back, a little above the waist.
-	local glass = makeBagPart(model, "Glass", size, Color3.fromRGB(215, 228, 240), Enum.Material.Glass)
+	local glass = makeBagPart(model, "Glass", size, if gold then Color3.fromRGB(255, 230, 160) else Color3.fromRGB(215, 228, 240), Enum.Material.Glass)
 	glass.Transparency = 0.62
 	glass.Reflectance = 0.1
 	local back = torso.Size.Z / 2 + size.Z / 2 + 0.03
@@ -276,18 +288,18 @@ local function buildBag(character: Model)
 
 	-- Black frame with red trim: top and bottom caps and corner posts.
 	local cap = Vector3.new(size.X + 0.1, 0.18, size.Z + 0.1)
-	local top = makeBagPart(model, "TopCap", cap, black, Enum.Material.SmoothPlastic)
+	local top = makeBagPart(model, "TopCap", cap, black, frameMaterial)
 	weldTo(glass, top, CFrame.new(0, size.Y / 2 + 0.06, 0))
-	local stripe = makeBagPart(model, "TopStripe", Vector3.new(cap.X + 0.02, 0.06, cap.Z + 0.02), red, Enum.Material.SmoothPlastic)
+	local stripe = makeBagPart(model, "TopStripe", Vector3.new(cap.X + 0.02, 0.06, cap.Z + 0.02), red, frameMaterial)
 	weldTo(glass, stripe, CFrame.new(0, size.Y / 2 + 0.02, 0))
-	local bottom = makeBagPart(model, "BottomCap", cap, black, Enum.Material.SmoothPlastic)
+	local bottom = makeBagPart(model, "BottomCap", cap, black, frameMaterial)
 	weldTo(glass, bottom, CFrame.new(0, -size.Y / 2 - 0.06, 0))
 	for _, corner in { Vector2.new(-1, -1), Vector2.new(-1, 1), Vector2.new(1, -1), Vector2.new(1, 1) } do
-		local post = makeBagPart(model, "Post", Vector3.new(0.09, size.Y, 0.09), black, Enum.Material.SmoothPlastic)
+		local post = makeBagPart(model, "Post", Vector3.new(0.09, size.Y, 0.09), black, frameMaterial)
 		weldTo(glass, post, CFrame.new(corner.X * size.X / 2, 0, corner.Y * size.Z / 2))
 	end
 	-- Intake nozzle on top where the balls come in.
-	local intake = makeBagPart(model, "Intake", Vector3.new(0.3, 0.4, 0.4), red, Enum.Material.SmoothPlastic)
+	local intake = makeBagPart(model, "Intake", Vector3.new(0.3, 0.4, 0.4), red, frameMaterial)
 	intake.Shape = Enum.PartType.Cylinder
 	weldTo(glass, intake, CFrame.new(size.X * 0.22, size.Y / 2 + 0.3, 0) * CFrame.Angles(0, 0, math.rad(90)))
 
@@ -327,6 +339,7 @@ local function buildBag(character: Model)
 		topBalls = topBalls,
 		inner = inner,
 		tier = tier,
+		gold = gold,
 	}
 end
 
@@ -336,7 +349,7 @@ local function updateBag(dt: number)
 	if not current or not state or not current.model.Parent then
 		return
 	end
-	if current.tier ~= bagTier() then
+	if current.tier ~= bagTier() or current.gold ~= hasInfiniteBag() then
 		local character = player.Character
 		if character then
 			buildBag(character)
@@ -346,9 +359,10 @@ local function updateBag(dt: number)
 
 	-- Fill no faster than the vacuum swallows (so a better vacuum visibly
 	-- fills it faster), and drain quickly when you deposit.
-	local capacity = math.max(1, state.bagCapacity)
+	-- The Infinite Bag never fills, so show it against your normal bag size.
+	local capacity = math.max(1, if state.infiniteBag then Balance.getBag(state.bagTier).capacity else state.bagCapacity)
 	local target = math.clamp(VacuumController.bagEstimate() / capacity, 0, 1)
-	local vacuum = Balance.getVacuum(state.vacuumTier)
+	local vacuum = Balance.vacuumFor(state.vacuumTier, state.heavenlyVacuum)
 	local fillRate = vacuum.suckRate / capacity * 1.15
 	local change = target - shownFraction
 	shownFraction += math.clamp(change, -1.6 * dt, fillRate * dt)

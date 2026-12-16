@@ -73,6 +73,28 @@ with the [Luau CLI](https://github.com/luau-lang/luau/releases):
 luau tools/BalanceReport.luau
 ```
 
+## Creator items (Robux)
+
+The side menu has two items you can sell as game passes:
+
+- **HEAVENLY VACUUM**: the top vacuum model in gold, with twice the top
+  vacuum's suck rate and more reach.
+- **INFINITE BAG**: the biggest bag model in gold, and it never fills up.
+
+To put them on sale:
+
+1. Publish the game (File > Publish to Roblox).
+2. On create.roblox.com, open the experience, then Monetization > Passes >
+   Create a Pass. Make one called "Heavenly Vacuum" and one called
+   "Infinite Bag", set each one On Sale and pick a price.
+3. Copy each pass's ID (the number in its page URL) into
+   `src/shared/Monetization.luau` (`HEAVENLY_VACUUM_PASS_ID` and
+   `INFINITE_BAG_PASS_ID`).
+
+Until an ID is filled in, that button says "Coming soon". To try both items
+in Studio without buying, set `STUDIO_GIVE_ALL = true` in the same file
+(remember to set it back).
+
 ## Sounds
 
 No sounds are included yet. `src/shared/Sounds.luau` has a slot for each one,

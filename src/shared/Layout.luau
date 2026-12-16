@@ -115,7 +115,7 @@ end
 -- X positions of the refill pipes along a pit (the same on both sides).
 -- Longer pits get more pipes.
 function Layout.pipeXs(segment: Segment): { number }
-	local count = math.max(1, math.floor(segment.pitLength / 12))
+	local count = math.max(1, math.floor(segment.pitLength / 18))
 	local xs = {}
 	for i = 1, count do
 		table.insert(xs, segment.pitStartX + segment.pitLength * (i - 0.5) / count)

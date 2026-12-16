@@ -176,7 +176,7 @@ type Flight = {
 local flights: { Flight } = {}
 local lastTip = Vector3.zero
 local lastPop = 0
-local MAX_IN_FLIGHT = 60
+local MAX_IN_FLIGHT = 160
 local MIN_FLIGHT, MAX_FLIGHT = 0.16, 0.55
 local POP_INTERVAL = 0.05 -- at most 20 pop sounds a second
 
@@ -232,7 +232,7 @@ local function step(dt: number)
 		return
 	end
 
-	local vacuum = Balance.getVacuum(state.vacuumTier)
+	local vacuum = Balance.vacuumFor(state.vacuumTier, state.heavenlyVacuum)
 	tokens = math.min(math.max(3, vacuum.suckRate * 0.25), tokens + dt * vacuum.suckRate)
 
 	local bag = ClientState.predictedBag() + queuedCount() + #flights

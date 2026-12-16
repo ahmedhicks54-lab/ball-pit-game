@@ -59,33 +59,30 @@ Balance.VACUUM_START_RANGE = 8 -- studs; balls closer than this get pulled
 Balance.VACUUM_MAX_RANGE = 20 -- range at the last tier
 Balance.VACUUM_START_PULL_SPEED = 22 -- studs/second balls fly toward you
 Balance.VACUUM_MAX_PULL_SPEED = 50
--- Ten vacuum families, each with its own look, and ten tiers in each
--- (the last family gets the final extra tier). A tier's name is its family
--- name with a prefix from VACUUM_PREFIXES, e.g. "Turbo Whirlwind".
-Balance.VACUUM_FAMILIES = {
-	"Dust Bunny",
-	"Gobbler",
-	"Whirlwind",
-	"Thunder Gulp",
-	"Cyclone",
-	"Tempest",
-	"Meteor",
-	"Supernova",
-	"Void Eater",
-	"Black Hole",
-}
-Balance.VACUUM_PREFIXES = {
-	"", -- the first of each family is just its name
+-- Like the bags, every vacuum is an "<adjective> Vacuum", climbing a
+-- ladder of adjectives with I, II, III ... inside each one. Each adjective
+-- has its own colour (see VacuumModel) and later ones get fancier shapes.
+Balance.VACUUM_STEPS = {
+	"Dusty",
+	"Trusty",
+	"Zippy",
+	"Speedy",
 	"Turbo",
 	"Hyper",
-	"Mega",
-	"Ultra",
+	"Mighty",
+	"Blazing",
+	"Electric",
+	"Frosty",
+	"Toxic",
 	"Royal",
-	"Golden",
-	"Prism",
+	"Crystal",
+	"Shadow",
 	"Cosmic",
+	"Galactic",
+	"Celestial",
+	"Mythic",
 	"Legendary",
-	"Infinity",
+	"Godly",
 }
 
 -- Bag tier 1 is what you start with. Tiers 2 and 3 are meant to be bought
@@ -139,8 +136,8 @@ export type VacuumInfo = {
 	suckRate: number,
 	range: number,
 	pullSpeed: number,
-	family: number, -- index into VACUUM_FAMILIES; picks the model's look
-	variant: number, -- 1 for the first of a family, higher is fancier
+	step: number, -- index into VACUUM_STEPS; picks the model's colour and shape
+	mark: number, -- I, II, III ... inside the step
 }
 
 export type BagInfo = {
@@ -184,17 +181,9 @@ local function groupOf(tier: number, tierCount: number, groups: number): (number
 	return index, tier - firstTier + 1
 end
 
-local function vacuumFamily(tier: number): (number, number)
-	local families = #Balance.VACUUM_FAMILIES
-	local family = math.min(families, (tier - 1) // 10 + 1)
-	return family, tier - (family - 1) * 10
-end
-
-local function vacuumName(tier: number): string
-	local family, variant = vacuumFamily(tier)
-	local prefix = Balance.VACUUM_PREFIXES[variant] or Balance.VACUUM_PREFIXES[#Balance.VACUUM_PREFIXES]
-	local base = Balance.VACUUM_FAMILIES[family]
-	return if prefix == "" then base else `{prefix} {base}`
+local function vacuumName(tier: number, tierCount: number): (string, number, number)
+	local step, mark = groupOf(tier, tierCount, #Balance.VACUUM_STEPS)
+	return `{Balance.VACUUM_STEPS[step]} Vacuum {ROMAN[mark] or tostring(mark)}`, step, mark
 end
 
 local function bagName(tier: number, tierCount: number): string
@@ -230,10 +219,10 @@ Balance.Vacuums = {} :: { VacuumInfo }
 for tier = 1, vacuumCount do
 	local level = if tier >= 2 then tier - 1 else nil
 	local t = (tier - 1) / (vacuumCount - 1)
-	local family, variant = vacuumFamily(tier)
+	local name, step, mark = vacuumName(tier, vacuumCount)
 	table.insert(Balance.Vacuums, {
 		tier = tier,
-		name = vacuumName(tier),
+		name = name,
 		price = if level then nicePrice(payoutOf(level) * Balance.VACUUM_PRICE_SHARE) else 0,
 		boughtInLevel = level,
 		suckRate = math.floor(Balance.VACUUM_START_SUCK_RATE * Balance.VACUUM_SUCK_GROWTH ^ (tier - 1) + 0.5),
@@ -242,8 +231,8 @@ for tier = 1, vacuumCount do
 		) / 10,
 		pullSpeed = Balance.VACUUM_START_PULL_SPEED
 			+ (Balance.VACUUM_MAX_PULL_SPEED - Balance.VACUUM_START_PULL_SPEED) * t,
-		family = family,
-		variant = variant,
+		step = step,
+		mark = mark,
 	})
 end
 
@@ -264,6 +253,33 @@ for tier = 1, bagCount do
 		boughtInLevel = level,
 		capacity = roundTo5(Balance.BAG_START_CAPACITY * Balance.BAG_GROWTH ^ (tier - 1)),
 	})
+end
+
+-- Creator items (sold for Robux, see Monetization). Owning one replaces
+-- your normal vacuum or bag; the shop ladder still works underneath.
+Balance.HEAVENLY_VACUUM = (function(): VacuumInfo
+	local top = Balance.Vacuums[#Balance.Vacuums]
+	return {
+		tier = top.tier,
+		name = "Heavenly Vacuum",
+		price = 0,
+		boughtInLevel = nil,
+		suckRate = top.suckRate * 2,
+		range = top.range + 6,
+		pullSpeed = top.pullSpeed * 1.3,
+		step = top.step,
+		mark = top.mark,
+	}
+end)()
+Balance.INFINITE_BAG_CAPACITY = 1e12 -- "infinite": shown as ∞
+
+-- The vacuum you actually use: the Heavenly Vacuum if you own it.
+function Balance.vacuumFor(tier: number, heavenly: boolean?): VacuumInfo
+	return if heavenly then Balance.HEAVENLY_VACUUM else Balance.getVacuum(tier)
+end
+
+function Balance.bagCapacityFor(tier: number, infinite: boolean?): number
+	return if infinite then Balance.INFINITE_BAG_CAPACITY else Balance.getBag(tier).capacity
 end
 
 function Balance.getLevel(index: number): LevelInfo?

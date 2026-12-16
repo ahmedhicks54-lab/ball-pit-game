@@ -3,10 +3,11 @@
 	WorldView: the parts of the world that are different for each player.
 	  * Red glass walls with a "37/100 balls" counter. A wall opens when the
 	    pit before it is cleared.
-	  * Big refill pipes on both sides of every pit you have moved past.
+	  * Cast-iron refill pipes on both sides of every pit you have moved past.
 	  * Sets the conveyor belt speed locally so it always carries you smoothly.
 ]]
 
+local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local TweenService = game:GetService("TweenService")
 
@@ -17,7 +18,6 @@ local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local ClientState = require(script.Parent.ClientState)
 
 local WALL_COLOR = Color3.fromRGB(255, 40, 60)
-local PIPE_COLOR = Color3.fromRGB(205, 210, 218) -- polished chrome
 
 local WorldView = {}
 
@@ -90,68 +90,150 @@ local function buildWall(level: number): Wall
 	return { part = part, labels = labels }
 end
 
+-- Cast-iron refill pipe, like the reference picture: a dark grey riser
+-- on a flanged foot with a little cage of struts, bolted clamp rings, a
+-- flanged elbow at the top and a short arm with a bell mouth over the pit.
+local IRON = Color3.fromRGB(78, 80, 86)
+local IRON_DARK = Color3.fromRGB(52, 54, 58)
+local RUST = Color3.fromRGB(128, 82, 52)
+local BOLT = Color3.fromRGB(28, 28, 30)
+
+local UP = CFrame.Angles(0, 0, math.rad(90)) -- cylinder axis X -> Y
+local ALONG_Z = CFrame.Angles(0, math.rad(90), 0) -- cylinder axis X -> Z
+
+local function buildOnePipe(model: Model, parts: { BasePart }, x: number, z: number, mouthZ: number)
+	local r = Layout.PIPE_RADIUS
+	local top = Layout.PIPE_HEIGHT
+	local function add(props: { [string]: any }): Part
+		props.Parent = model
+		local part = makePart(props)
+		table.insert(parts, part)
+		return part
+	end
+	local function ring(y: number, diameter: number, height: number, color: Color3, material: Enum.Material)
+		add({
+			Name = "Ring",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(height, diameter, diameter),
+			CFrame = CFrame.new(x, y, z) * UP,
+			Color = color,
+			Material = material,
+		})
+	end
+	-- Bolt lugs sticking out of a clamp ring on both sides.
+	local function lugs(y: number, angle: number)
+		for _, side in { -1, 1 } do
+			local offset = CFrame.new(x, y, z) * CFrame.Angles(0, angle, 0) * CFrame.new(side * r * 1.25, 0, 0)
+			add({ Name = "Lug", Size = Vector3.new(0.35, 0.3, 0.28), CFrame = offset, Color = IRON_DARK, Material = Enum.Material.Metal })
+			add({
+				Name = "Bolt",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.one * 0.26,
+				CFrame = offset * CFrame.new(side * 0.2, 0, 0),
+				Color = BOLT,
+				Material = Enum.Material.Metal,
+			})
+		end
+	end
+
+	-- Riser
+	add({
+		Name = "Riser",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(top, r * 2, r * 2),
+		CFrame = CFrame.new(x, top / 2, z) * UP,
+		Color = IRON,
+		Material = Enum.Material.Metal,
+	})
+	-- Foot: two flanges and a cage of struts
+	ring(0.18, r * 2.7, 0.36, IRON_DARK, Enum.Material.Metal)
+	ring(0.42, r * 2.75, 0.08, RUST, Enum.Material.CorrodedMetal)
+	for i = 0, 2 do
+		local angle = math.rad(30 + i * 120)
+		add({
+			Name = "Strut",
+			Size = Vector3.new(0.18, 1.5, 0.18),
+			CFrame = CFrame.new(x, 1.2, z) * CFrame.Angles(0, angle, 0) * CFrame.new(r * 1.12, 0, 0),
+			Color = RUST,
+			Material = Enum.Material.CorrodedMetal,
+		})
+	end
+	-- Lower clamp
+	ring(2.05, r * 2.45, 0.4, IRON_DARK, Enum.Material.Metal)
+	ring(2.3, r * 2.5, 0.07, RUST, Enum.Material.CorrodedMetal)
+	lugs(2.05, math.rad(90))
+	-- Upper joint: flange pair with clamp bolts
+	ring(top - 2.6, r * 2.5, 0.3, IRON_DARK, Enum.Material.Metal)
+	ring(top - 2.05, r * 2.5, 0.3, IRON_DARK, Enum.Material.Metal)
+	lugs(top - 2.05, 0)
+	-- Flange under the elbow with a worn rusty edge
+	ring(top - 1.15, r * 2.7, 0.35, IRON_DARK, Enum.Material.Metal)
+	ring(top - 0.95, r * 2.75, 0.07, RUST, Enum.Material.CorrodedMetal)
+	-- Elbow
+	add({
+		Name = "Elbow",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * r * 2.15,
+		Position = Vector3.new(x, top, z),
+		Color = IRON,
+		Material = Enum.Material.Metal,
+	})
+	-- Arm over the cushion: flange pair near the elbow, a narrow neck and a
+	-- flared mouth.
+	local direction = if mouthZ > z then 1 else -1
+	local length = math.abs(z - mouthZ)
+	add({
+		Name = "Arm",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(length, r * 1.7, r * 1.7),
+		CFrame = CFrame.new(x, top, (z + mouthZ) / 2) * ALONG_Z,
+		Color = IRON,
+		Material = Enum.Material.Metal,
+	})
+	for i, offset in { 1.15, 1.45 } do
+		add({
+			Name = "ArmFlange",
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(0.22, r * (2.5 - i * 0.1), r * (2.5 - i * 0.1)),
+			CFrame = CFrame.new(x, top, z + direction * offset) * ALONG_Z,
+			Color = if i == 1 then IRON_DARK else RUST,
+			Material = if i == 1 then Enum.Material.Metal else Enum.Material.CorrodedMetal,
+		})
+	end
+	add({
+		Name = "Bell",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.7, r * 2.3, r * 2.3),
+		CFrame = CFrame.new(x, top, mouthZ - direction * 0.35) * ALONG_Z,
+		Color = IRON,
+		Material = Enum.Material.Metal,
+	})
+	add({
+		Name = "Mouth",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.25, r * 2.6, r * 2.6),
+		CFrame = CFrame.new(x, top, mouthZ) * ALONG_Z,
+		Color = IRON_DARK,
+		Material = Enum.Material.Metal,
+	})
+	add({
+		Name = "MouthRust",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.06, r * 2.65, r * 2.65),
+		CFrame = CFrame.new(x, top, mouthZ + direction * 0.13) * ALONG_Z,
+		Color = RUST,
+		Material = Enum.Material.CorrodedMetal,
+	})
+end
+
 local function buildPipes(level: number, animate: boolean)
 	local segment = Layout.Segments[level]
 	local model = Instance.new("Model")
 	model.Name = "Pipes" .. level
-	local radius = Layout.PIPE_RADIUS
-	local parts = {}
+	local parts: { BasePart } = {}
 	for _, x in Layout.pipeXs(segment) do
 		for _, side in { -1, 1 } do
-			local z = side * segment.pipeZ
-			local mouthZ = side * segment.mouthZ
-			local top = Layout.PIPE_HEIGHT
-			-- Vertical pipe
-			table.insert(parts, makePart({
-				Name = "Riser",
-				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(top, radius * 2, radius * 2),
-				CFrame = CFrame.new(x, top / 2, z) * CFrame.Angles(0, 0, math.rad(90)),
-				Color = PIPE_COLOR,
-				Material = Enum.Material.Metal,
-				Parent = model,
-			}))
-			-- Elbow
-			table.insert(parts, makePart({
-				Name = "Elbow",
-				Shape = Enum.PartType.Ball,
-				Size = Vector3.one * radius * 2.1,
-				Position = Vector3.new(x, top, z),
-				Color = PIPE_COLOR,
-				Material = Enum.Material.Metal,
-				Parent = model,
-			}))
-			-- Horizontal pipe reaching over the rim
-			local length = math.abs(z - mouthZ)
-			table.insert(parts, makePart({
-				Name = "Arm",
-				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(length, radius * 2, radius * 2),
-				CFrame = CFrame.new(x, top, (z + mouthZ) / 2) * CFrame.Angles(0, math.rad(90), 0),
-				Color = PIPE_COLOR,
-				Material = Enum.Material.Metal,
-				Parent = model,
-			}))
-			-- Red mouth ring, matching the cushions
-			table.insert(parts, makePart({
-				Name = "Mouth",
-				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(0.6, radius * 2.3, radius * 2.3),
-				CFrame = CFrame.new(x, top, mouthZ) * CFrame.Angles(0, math.rad(90), 0),
-				Color = Color3.fromRGB(200, 20, 34),
-				Material = Enum.Material.SmoothPlastic,
-				Parent = model,
-			}))
-			-- Black foot where the pipe meets the tiles
-			table.insert(parts, makePart({
-				Name = "Foot",
-				Shape = Enum.PartType.Cylinder,
-				Size = Vector3.new(0.5, radius * 2.6, radius * 2.6),
-				CFrame = CFrame.new(x, 0.25, z) * CFrame.Angles(0, 0, math.rad(90)),
-				Color = Color3.fromRGB(22, 22, 26),
-				Material = Enum.Material.SmoothPlastic,
-				Parent = model,
-			}))
+			buildOnePipe(model, parts, x, side * segment.pipeZ, side * segment.mouthZ)
 		end
 	end
 	model.Parent = folder
@@ -166,6 +248,24 @@ local function buildPipes(level: number, animate: boolean)
 			TweenService:Create(part, TweenInfo.new(1.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
 				CFrame = target,
 			}):Play()
+		end
+	end
+end
+
+-- Only show pipes near you: dozens of pits' worth would be a lot of parts.
+local PIPE_SHOW_LEVELS = 2
+local function cullPipes()
+	local character = Players.LocalPlayer.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
+	if not root then
+		return
+	end
+	local here = Layout.levelAtX(root.Position.X)
+	for level, model in pipes do
+		local near = math.abs(level - here) <= PIPE_SHOW_LEVELS
+		local parent = if near then folder else nil
+		if model.Parent ~= parent then
+			model.Parent = parent
 		end
 	end
 end
@@ -242,6 +342,12 @@ function WorldView.start()
 		refresh(ClientState.state, nil)
 	end
 	task.spawn(setupConveyors)
+	task.spawn(function()
+		while true do
+			task.wait(0.5)
+			cullPipes()
+		end
+	end)
 end
 
 return WorldView

@@ -22,6 +22,7 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Balance = require(ReplicatedStorage.Shared.Balance)
 local Layout = require(ReplicatedStorage.Shared.Layout)
 local Types = require(ReplicatedStorage.Shared.Types)
+local Monetization = require(ReplicatedStorage.Shared.Monetization)
 local PlayerData = require(script.Parent.PlayerData)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
@@ -62,8 +63,20 @@ local GameService = {}
 
 local sessions: { [Player]: Session } = {}
 
+local function hasHeavenly(session: Session): boolean
+	return session.player:GetAttribute(Monetization.HEAVENLY_ATTRIBUTE) == true
+end
+
+local function hasInfinite(session: Session): boolean
+	return session.player:GetAttribute(Monetization.INFINITE_ATTRIBUTE) == true
+end
+
 local function bagCapacity(session: Session): number
-	return Balance.getBag(session.profile.data.bagTier).capacity
+	return Balance.bagCapacityFor(session.profile.data.bagTier, hasInfinite(session))
+end
+
+local function vacuumOf(session: Session): Balance.VacuumInfo
+	return Balance.vacuumFor(session.profile.data.vacuumTier, hasHeavenly(session))
 end
 
 local function sendPlayerState(session: Session)
@@ -78,6 +91,8 @@ local function sendPlayerState(session: Session)
 		frontierCollected = data.frontierCollected,
 		completed = data.completed,
 		ackSeq = session.ackSeq,
+		heavenlyVacuum = hasHeavenly(session),
+		infiniteBag = hasInfinite(session),
 	}
 	PlayerStateRemote:FireClient(session.player, state)
 	-- VacuumTool and everyone's clients read these to dress the character.
@@ -171,7 +186,7 @@ local function onPitEmptied(session: Session, level: number)
 end
 
 local function takeToken(session: Session): boolean
-	local vacuum = Balance.getVacuum(session.profile.data.vacuumTier)
+	local vacuum = vacuumOf(session)
 	local now = os.clock()
 	local rate = vacuum.suckRate * RATE_SLACK
 	local burst = math.max(6, vacuum.suckRate * 3)
@@ -190,7 +205,7 @@ local function isNearPit(session: Session, level: number): boolean
 	if not root then
 		return false
 	end
-	local vacuum = Balance.getVacuum(session.profile.data.vacuumTier)
+	local vacuum = vacuumOf(session)
 	local position = root.Position
 	return Layout.distanceToPit(Layout.Segments[level], position.X, position.Z) <= vacuum.range + RANGE_SLACK
 end
@@ -344,6 +359,14 @@ local function onProfileLoaded(player: Player, profile: PlayerData.Profile)
 	}
 	setupPits(session)
 	sessions[player] = session
+	-- Owning or buying a creator item changes your stats right away.
+	for _, attribute in { Monetization.HEAVENLY_ATTRIBUTE, Monetization.INFINITE_ATTRIBUTE } do
+		player:GetAttributeChangedSignal(attribute):Connect(function()
+			if sessions[player] == session and session.started then
+				sendPlayerState(session)
+			end
+		end)
+	end
 	if player:GetAttribute("ClientReady") then
 		session.clientReady = true
 		startSession(session)

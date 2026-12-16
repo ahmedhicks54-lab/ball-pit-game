@@ -23,6 +23,8 @@ export type PlayerState = {
 	frontierCollected: number,
 	completed: boolean,
 	ackSeq: number, -- last Collect batch the server has processed
+	heavenlyVacuum: boolean, -- owns the Heavenly Vacuum creator item
+	infiniteBag: boolean, -- owns the Infinite Bag creator item
 }
 
 -- Sent server -> client on the LevelState remote. The client spawns

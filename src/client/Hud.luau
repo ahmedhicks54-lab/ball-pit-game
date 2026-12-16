@@ -15,6 +15,7 @@ local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local ClientState = require(script.Parent.ClientState)
 local VacuumController = require(script.Parent.VacuumController)
 local ShopGui = require(script.Parent.ShopGui)
+local SideMenu = require(script.Parent.SideMenu)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
@@ -57,24 +58,6 @@ gui.Name = "BallPitHud"
 gui.ResetOnSpawn = false
 gui.IgnoreGuiInset = false
 gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-
--- Coins (top left, under the Roblox menu buttons, so the wall counters
--- in the middle of the screen stay readable)
-local coinsFrame = Instance.new("Frame")
-coinsFrame.AnchorPoint = Vector2.new(0, 0)
-coinsFrame.Position = UDim2.new(0, 12, 0, 12)
-coinsFrame.Size = UDim2.fromOffset(220, 46)
-coinsFrame.BackgroundColor3 = PANEL
-coinsFrame.BackgroundTransparency = 0.15
-corner(coinsFrame, 12)
-coinsFrame.Parent = gui
-local coinsLabel = label({
-	Size = UDim2.new(1, -20, 1, -10),
-	Position = UDim2.fromOffset(10, 5),
-	TextColor3 = GOLD,
-	Text = "0 coins",
-	Parent = coinsFrame,
-})
 
 -- Bag meter (bottom centre)
 local bagFrame = Instance.new("Frame")
@@ -149,19 +132,32 @@ end
 Hud.setShopOpen = setShopOpen
 local refreshShop = shop.refresh
 
+-- Side menu: coins, Shop / Deposit teleports and the creator items.
+local sideMenu = SideMenu.new(gui, {
+	openShop = function()
+		Sounds.play("UIClick")
+		setShopOpen(true)
+	end,
+	toast = toast,
+})
+
 -- State --------------------------------------------------------------------
 
 local function refresh(state: Types.PlayerState)
-	coinsLabel.Text = `{formatNumber(state.coins)} coins`
-	local fill = math.clamp(state.bag / math.max(1, state.bagCapacity), 0, 1)
+	sideMenu.refresh(state)
+	local fill = if state.infiniteBag then 0 else math.clamp(state.bag / math.max(1, state.bagCapacity), 0, 1)
 	bagFill.Size = UDim2.new(fill, -8 * fill, 1, -8)
 	bagFill.BackgroundColor3 = if fill >= 1 then ORANGE else GREEN
-	bagLabel.Text = if fill >= 1
-		then `Bag FULL {state.bag}/{state.bagCapacity}`
-		else `Bag {state.bag}/{state.bagCapacity}`
-	local vacuum = Balance.getVacuum(state.vacuumTier)
-	local bag = Balance.getBag(state.bagTier)
-	gearLabel.Text = `{vacuum.name}  ·  {bag.name}`
+	if state.infiniteBag then
+		bagLabel.Text = `Bag {formatNumber(state.bag)} / ∞`
+	else
+		bagLabel.Text = if fill >= 1
+			then `Bag FULL {state.bag}/{state.bagCapacity}`
+			else `Bag {state.bag}/{state.bagCapacity}`
+	end
+	local vacuum = Balance.vacuumFor(state.vacuumTier, state.heavenlyVacuum)
+	local bagName = if state.infiniteBag then "Infinite Bag" else Balance.getBag(state.bagTier).name
+	gearLabel.Text = `{vacuum.name}  ·  {bagName}`
 	refreshShop()
 end
 
