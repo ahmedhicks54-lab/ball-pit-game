@@ -64,6 +64,8 @@ local wakeParams = OverlapParams.new()
 wakeParams.FilterType = Enum.RaycastFilterType.Include
 wakeParams.FilterDescendantsInstances = { folder }
 local infoByPart: { [Part]: BallInfo } = {}
+local captured: { [Part]: boolean } = {} -- balls flying into the nozzle
+local BALL_SHINE = 0.28
 
 local function newBall(level: number, id: number, position: Vector3, anchored: boolean): Part
 	local ball = Instance.new("Part")
@@ -71,7 +73,9 @@ local function newBall(level: number, id: number, position: Vector3, anchored: b
 	ball.Shape = Enum.PartType.Ball
 	ball.Size = Vector3.one * Balance.BALL_DIAMETER
 	ball.Color = levelColor(level)
+	-- Glossy: smooth plastic with a bit of mirror shine.
 	ball.Material = Enum.Material.SmoothPlastic
+	ball.Reflectance = BALL_SHINE
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
 	ball.CastShadow = false
@@ -107,6 +111,7 @@ local function destroyParts(pit: Pit)
 	pit.spawnToken += 1
 	for _, part in pit.parts do
 		infoByPart[part] = nil
+		captured[part] = nil
 		part:Destroy()
 	end
 	pit.parts = {}
@@ -251,7 +256,7 @@ end
 -- Info about a ball part, or nil if it isn't a ball we can vacuum.
 function BallManager.getInfo(part: BasePart): BallInfo?
 	local info = infoByPart[part :: Part]
-	if not info then
+	if not info or captured[part :: Part] then
 		return nil
 	end
 	local pit = pits[info.level]
@@ -266,10 +271,54 @@ function BallManager.getGeneration(level: number): number
 	return if pit then pit.generation else -1
 end
 
+local function wakeAbove(position: Vector3)
+	for _, other in workspace:GetPartBoundsInRadius(position, Balance.BALL_DIAMETER * 1.6, wakeParams) do
+		if other.Anchored and other.Position.Y > position.Y + 0.05 and BallManager.getInfo(other) then
+			other.Anchored = false
+		end
+	end
+end
+
+-- Takes a ball out of physics so the vacuum can fly it smoothly into the
+-- nozzle. It no longer bumps into anything, so it can never get stuck.
+-- Returns the ball's info, or nil if it can't be taken.
+function BallManager.capture(part: BasePart): BallInfo?
+	local info = BallManager.getInfo(part)
+	if not info then
+		return nil
+	end
+	local ball = part :: Part
+	captured[ball] = true
+	local position = ball.Position
+	ball.Anchored = true
+	ball.CanCollide = false
+	ball.CanQuery = false
+	wakeAbove(position)
+	return info
+end
+
+-- The info of a captured ball if it still belongs to a live pit (a pit
+-- that refilled or unloaded meanwhile drops its balls).
+function BallManager.capturedInfo(part: BasePart): BallInfo?
+	local info = infoByPart[part :: Part]
+	if not info or not captured[part :: Part] or not part.Parent then
+		return nil
+	end
+	local pit = pits[info.level]
+	if not pit or pit.parts[info.id] ~= part then
+		return nil
+	end
+	return info
+end
+
 -- Removes a ball the vacuum swallowed.
 function BallManager.consume(part: BasePart)
 	local info = infoByPart[part :: Part]
+	captured[part :: Part] = nil
 	if not info then
+		if part.Parent then
+			part:Destroy()
+		end
 		return
 	end
 	infoByPart[part :: Part] = nil
@@ -281,11 +330,7 @@ function BallManager.consume(part: BasePart)
 	local position = part.Position
 	part:Destroy()
 	-- Let the balls resting on top of it fall into the gap.
-	for _, other in workspace:GetPartBoundsInRadius(position, Balance.BALL_DIAMETER * 1.6, wakeParams) do
-		if other.Anchored and other.Position.Y > position.Y + 0.05 and BallManager.getInfo(other) then
-			other.Anchored = false
-		end
-	end
+	wakeAbove(position)
 end
 
 -- Gives a ball physics so it can be pulled (call before setting velocity).

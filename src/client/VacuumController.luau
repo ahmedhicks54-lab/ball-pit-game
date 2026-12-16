@@ -18,8 +18,6 @@ local BallManager = require(script.Parent.BallManager)
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Collect = Remotes:WaitForChild("Collect") :: RemoteEvent
 
-local SUCK_DISTANCE = 1.2 -- balls closer than this to the nozzle get swallowed
-local MAX_PULLED = 40 -- at most this many balls fly toward you at once
 local FLUSH_INTERVAL = 0.15
 local MAX_BATCH = 120
 
@@ -165,82 +163,124 @@ function VacuumController.isActive(): boolean
 	return active
 end
 
-local function step(dt: number)
-	local state = ClientState.state
-	if not active or not state then
-		return
+-- A ball on its way into the nozzle. It is out of physics (anchored, no
+-- collisions) and flies on a smooth curve, so it can't snag on the cushion
+-- or other balls and always arrives.
+type Flight = {
+	part: BasePart,
+	from: Vector3,
+	started: number,
+	duration: number,
+	lift: number,
+}
+local flights: { Flight } = {}
+local lastTip = Vector3.zero
+local lastPop = 0
+local MAX_IN_FLIGHT = 60
+local MIN_FLIGHT, MAX_FLIGHT = 0.16, 0.55
+local POP_INTERVAL = 0.05 -- at most 20 pop sounds a second
+
+local function arrive(flight: Flight)
+	local part = flight.part
+	local info = BallManager.capturedInfo(part)
+	if info then
+		suckedEvent:Fire(lastTip, part.Color)
+		queue(info.level, info.id)
+		local now = os.clock()
+		if now - lastPop > POP_INTERVAL then
+			lastPop = now
+			Sounds.play("BallPop", 0.9 + math.random() * 0.3)
+		end
 	end
+	BallManager.consume(part)
+end
+
+local function updateFlights(now: number)
+	local index = 1
+	while index <= #flights do
+		local flight = flights[index]
+		local p = math.min(1, (now - flight.started) / flight.duration)
+		if p >= 1 then
+			arrive(flight)
+			table.remove(flights, index)
+			continue
+		end
+		-- Starts gently, then whooshes in faster and faster like real
+		-- suction. The lift arcs it up over the cushion wall.
+		local eased = p * p * (2 - p) * 0.35 + p ^ 2.2 * 0.65
+		local position = flight.from:Lerp(lastTip, eased) + Vector3.new(0, math.sin(p * math.pi) * flight.lift, 0)
+		local part = flight.part
+		part.CFrame = CFrame.new(position)
+		local shrink = 1 - 0.45 * eased
+		part.Size = Vector3.one * Balance.BALL_DIAMETER * shrink
+		index += 1
+	end
+end
+
+local function step(dt: number)
+	local now = os.clock()
 	local character = player.Character
 	local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
-	if not root then
+	if root then
+		lastTip = nozzleTip(character :: Model, root)
+	end
+	-- Balls already flying finish their trip even if you let go.
+	updateFlights(now)
+
+	local state = ClientState.state
+	if not active or not state or not root then
 		return
 	end
 
 	local vacuum = Balance.getVacuum(state.vacuumTier)
-	tokens = math.min(math.max(2, vacuum.suckRate * 0.5), tokens + dt * vacuum.suckRate)
+	tokens = math.min(math.max(3, vacuum.suckRate * 0.25), tokens + dt * vacuum.suckRate)
 
-	local bag = ClientState.predictedBag() + queuedCount()
+	local bag = ClientState.predictedBag() + queuedCount() + #flights
 	if bag >= state.bagCapacity then
-		local now = os.clock()
-		if now - lastBagFullHint > 2.5 then
+		if #flights == 0 and now - lastBagFullHint > 2.5 then
 			lastBagFullHint = now
 			Sounds.play("BagFull")
 			bagFullEvent:Fire()
 		end
 		return
 	end
+	if tokens < 1 or #flights >= MAX_IN_FLIGHT then
+		return
+	end
 
-	local nozzle = nozzleTip(character :: Model, root)
-	local space = state.bagCapacity - bag
+	local nozzle = lastTip
 	local found = workspace:GetPartBoundsInRadius(nozzle, vacuum.range, overlap)
 
-	-- Only pull as many balls as the bag still has room for (nearest first),
-	-- so extra balls aren't dragged out of the pit and dropped everywhere.
-	type Candidate = { part: BasePart, info: BallManager.BallInfo, distance: number }
+	-- Nearest balls first, and only as many as the bag has room for.
+	type Candidate = { part: BasePart, distance: number }
 	local candidates: { Candidate } = {}
 	for _, part in found do
-		local info = BallManager.getInfo(part)
-		if info then
-			table.insert(candidates, { part = part, info = info, distance = (nozzle - part.Position).Magnitude })
+		if BallManager.getInfo(part) then
+			table.insert(candidates, { part = part, distance = (nozzle - part.Position).Magnitude })
 		end
 	end
 	table.sort(candidates, function(a: Candidate, b: Candidate): boolean
 		return a.distance < b.distance
 	end)
 
-	for index = 1, math.min(#candidates, space, MAX_PULLED) do
-		local candidate = candidates[index]
+	for _, candidate in candidates do
+		if tokens < 1 or bag >= state.bagCapacity or #flights >= MAX_IN_FLIGHT then
+			break
+		end
 		local part = candidate.part
-		local distance = candidate.distance
-		if distance < SUCK_DISTANCE then
-			if tokens >= 1 and bag < state.bagCapacity then
-				tokens -= 1
-				bag += 1
-				suckedEvent:Fire(part.Position, part.Color)
-				BallManager.consume(part)
-				queue(candidate.info.level, candidate.info.id)
-				Sounds.play("BallPop", 0.9 + math.random() * 0.3)
-			else
-				-- Waiting its turn: hold it at the nozzle instead of letting it
-				-- fly past.
-				BallManager.release(part)
-				part.AssemblyLinearVelocity = (nozzle - part.Position) * 4
-			end
-		else
-			BallManager.release(part)
-			-- Steer straight at the nozzle, easing off as it gets close so
-			-- it never overshoots and gets flung away.
-			-- Balls low in the pit aim a little higher first so they clear
-			-- the cushion wall instead of bumping into it.
-			local target = nozzle
-			local position = part.Position
-			if position.Y < Layout.RIM_HEIGHT + 0.6 then
-				local flat = Vector3.new(nozzle.X - position.X, 0, nozzle.Z - position.Z).Magnitude
-				target += Vector3.new(0, math.clamp(flat * 0.35, 0, 2.5), 0)
-			end
-			local offset = target - position
-			local speed = math.min(vacuum.pullSpeed, distance * 6)
-			part.AssemblyLinearVelocity = offset.Unit * speed
+		if BallManager.capture(part) then
+			tokens -= 1
+			bag += 1
+			local from = part.Position
+			local flat = Vector3.new(nozzle.X - from.X, 0, nozzle.Z - from.Z).Magnitude
+			table.insert(flights, {
+				part = part,
+				from = from,
+				started = now,
+				duration = math.clamp(candidate.distance / vacuum.pullSpeed, MIN_FLIGHT, MAX_FLIGHT),
+				-- Low balls far away arc higher so they clear the cushion.
+				lift = if from.Y < Layout.RIM_HEIGHT + 0.6 then math.clamp(flat * 0.25, 0.3, 2.5) else 0.2,
+			})
 		end
 	end
 end

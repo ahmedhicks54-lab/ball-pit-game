@@ -71,6 +71,7 @@ local function getPart(color: Color3): Part
 		made.Shape = Enum.PartType.Ball
 		made.Size = Vector3.one * CHAMBER_BALL_SIZE
 		made.Material = Enum.Material.SmoothPlastic
+		made.Reflectance = 0.28
 		decor(made)
 		made.Anchored = true
 		part = made
@@ -309,6 +310,7 @@ local function buildBag(character: Model)
 	for i = 1, TOP_BALLS do
 		local ball = makeBagPart(model, "TopBall", Vector3.one * ballSize, fillColor, Enum.Material.SmoothPlastic)
 		ball.Shape = Enum.PartType.Ball
+		ball.Reflectance = 0.28
 		ball.Transparency = 1
 		local x = ((i - 1) % 3 - 1) * (inner.X - ballSize) / 2.4
 		local z = (if i <= 3 then -1 else 1) * (inner.Z - ballSize) / 4
