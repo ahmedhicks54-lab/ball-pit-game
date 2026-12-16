@@ -37,47 +37,49 @@ local function rgb(r: number, g: number, b: number): Color3
 	return Color3.fromRGB(r, g, b)
 end
 
--- Each adjective step gets its own colours: {body, trim, glass, material}.
--- The shape grows fancier with the step (see shapeFor).
-type Palette = { body: Color3, trim: Color3, glass: Color3, material: Enum.Material? }
-local PALETTES: { Palette } = {
-	{ body = rgb(120, 108, 96), trim = rgb(170, 150, 120), glass = rgb(170, 165, 155) }, -- Dusty
-	{ body = rgb(24, 24, 28), trim = rgb(220, 30, 40), glass = rgb(150, 150, 160) }, -- Trusty
-	{ body = rgb(250, 250, 248), trim = rgb(255, 128, 20), glass = rgb(220, 215, 205) }, -- Zippy
-	{ body = rgb(40, 40, 46), trim = rgb(255, 220, 30), glass = rgb(235, 230, 190) }, -- Speedy
-	{ body = rgb(30, 34, 40), trim = rgb(130, 235, 40), glass = rgb(200, 235, 180) }, -- Turbo
-	{ body = rgb(245, 245, 250), trim = rgb(30, 190, 110), glass = rgb(190, 235, 210) }, -- Hyper
-	{ body = rgb(30, 50, 60), trim = rgb(20, 210, 200), glass = rgb(170, 225, 235) }, -- Mighty
-	{ body = rgb(40, 20, 16), trim = rgb(255, 90, 20), glass = rgb(250, 190, 150) }, -- Blazing
-	{ body = rgb(20, 30, 70), trim = rgb(60, 170, 255), glass = rgb(190, 215, 255) }, -- Electric
-	{ body = rgb(225, 240, 250), trim = rgb(120, 210, 255), glass = rgb(220, 245, 255), material = M.Ice }, -- Frosty
-	{ body = rgb(30, 40, 20), trim = rgb(160, 255, 30), glass = rgb(200, 255, 140) }, -- Toxic
-	{ body = rgb(60, 20, 90), trim = rgb(255, 200, 60), glass = rgb(210, 190, 240) }, -- Royal
-	{ body = rgb(250, 225, 240), trim = rgb(255, 110, 200), glass = rgb(255, 220, 245), material = M.Glass }, -- Crystal
-	{ body = rgb(14, 12, 20), trim = rgb(150, 60, 230), glass = rgb(110, 90, 150) }, -- Shadow
-	{ body = rgb(16, 20, 60), trim = rgb(90, 120, 255), glass = rgb(140, 150, 230) }, -- Cosmic
-	{ body = rgb(40, 10, 50), trim = rgb(255, 60, 220), glass = rgb(220, 150, 240) }, -- Galactic
-	{ body = rgb(245, 248, 255), trim = rgb(90, 235, 255), glass = rgb(230, 250, 255), material = M.Marble }, -- Celestial
-	{ body = rgb(60, 6, 14), trim = rgb(255, 40, 60), glass = rgb(240, 150, 160) }, -- Mythic
-	{ body = rgb(20, 16, 10), trim = rgb(255, 150, 20), glass = rgb(255, 210, 150) }, -- Legendary
-	{ body = rgb(250, 250, 255), trim = rgb(255, 255, 255), glass = rgb(240, 240, 255) }, -- Godly
+-- Every vacuum has a black or dark grey body. What makes each adjective
+-- step look different is its two accent colours: the shiny glowing wires,
+-- rings, grip and trim. The shape also grows fancier along the ladder.
+type Accents = { a: Color3, b: Color3 }
+local ACCENTS: { Accents } = {
+	{ a = rgb(200, 200, 212), b = rgb(170, 120, 80) }, -- Dusty: silver, bronze
+	{ a = rgb(240, 30, 45), b = rgb(255, 255, 255) }, -- Trusty: red, white
+	{ a = rgb(255, 130, 15), b = rgb(255, 245, 225) }, -- Zippy: orange, cream
+	{ a = rgb(255, 228, 20), b = rgb(255, 120, 0) }, -- Speedy: yellow, orange
+	{ a = rgb(140, 255, 30), b = rgb(0, 230, 255) }, -- Turbo: lime, cyan
+	{ a = rgb(0, 225, 110), b = rgb(255, 235, 40) }, -- Hyper: emerald, yellow
+	{ a = rgb(0, 225, 215), b = rgb(255, 120, 30) }, -- Mighty: teal, orange
+	{ a = rgb(255, 70, 0), b = rgb(255, 210, 0) }, -- Blazing: fire, flame
+	{ a = rgb(30, 140, 255), b = rgb(200, 245, 255) }, -- Electric: blue, spark
+	{ a = rgb(150, 235, 255), b = rgb(255, 255, 255) }, -- Frosty: ice, snow
+	{ a = rgb(170, 255, 0), b = rgb(170, 40, 255) }, -- Toxic: acid, purple
+	{ a = rgb(140, 50, 255), b = rgb(255, 200, 40) }, -- Royal: purple, gold
+	{ a = rgb(255, 100, 210), b = rgb(255, 235, 250) }, -- Crystal: pink, pearl
+	{ a = rgb(190, 30, 255), b = rgb(255, 20, 50) }, -- Shadow: violet, blood red
+	{ a = rgb(40, 60, 255), b = rgb(255, 80, 200) }, -- Cosmic: deep blue, pink
+	{ a = rgb(255, 40, 220), b = rgb(0, 240, 255) }, -- Galactic: magenta, cyan
+	{ a = rgb(255, 255, 255), b = rgb(80, 230, 255) }, -- Celestial: white, sky
+	{ a = rgb(220, 0, 30), b = rgb(255, 190, 30) }, -- Mythic: crimson, gold
+	{ a = rgb(255, 140, 0), b = rgb(150, 40, 255) }, -- Legendary: orange, purple
+	{ a = rgb(255, 255, 255), b = rgb(255, 90, 200) }, -- Godly: white, pink
 }
 
-local GOLD_PALETTE: Palette = {
-	body = rgb(255, 196, 40),
-	trim = rgb(255, 236, 140),
-	glass = rgb(255, 225, 150),
-	material = M.Foil,
-}
+local BLACK_BODY = rgb(18, 18, 22)
+local GREY_BODY = rgb(52, 54, 60)
+local GOLD_BODY = rgb(255, 196, 40)
+local GOLD_ACCENTS: Accents = { a = rgb(255, 244, 170), b = rgb(255, 255, 255) }
 
--- Shapes get fancier along the ladder.
-local function shapeFor(step: number): Look
-	local palette = PALETTES[step] or PALETTES[1]
+type FullLook = Look & { accentB: Color3 }
+
+local function shapeFor(step: number, gold: boolean?): FullLook
+	local accents = if gold then GOLD_ACCENTS else (ACCENTS[step] or ACCENTS[1])
+	local body = if gold then GOLD_BODY elseif step % 2 == 1 then BLACK_BODY else GREY_BODY
 	return {
-		body = palette.body,
-		bodyMaterial = palette.material or M.SmoothPlastic,
-		trim = palette.trim,
-		glass = palette.glass,
+		body = body,
+		bodyMaterial = if gold then M.Foil else M.SmoothPlastic,
+		trim = accents.a,
+		accentB = accents.b,
+		glass = Color3.fromRGB(215, 220, 230):Lerp(accents.a, 0.3),
 		chamberScale = 1 + 0.02 * (step - 1),
 		nozzleLength = 0.8 + 0.02 * (step - 1),
 		fins = step >= 6,
@@ -85,7 +87,6 @@ local function shapeFor(step: number): Look
 		halo = step >= 15,
 	}
 end
-
 
 local function finish(part: BasePart, handle: BasePart, parent: Instance)
 	part.Anchored = false
@@ -153,17 +154,13 @@ end
 -- the Heavenly Vacuum (pass the top tier for it).
 function VacuumModel.build(tier: number, gold: boolean?): Tool
 	local info = Balance.getVacuum(tier)
-	local look = shapeFor(info.step)
-	if gold then
-		look.body = GOLD_PALETTE.body
-		look.bodyMaterial = GOLD_PALETTE.material :: Enum.Material
-		look.trim = GOLD_PALETTE.trim
-		look.glass = GOLD_PALETTE.glass
-	end
-	-- Higher marks inside a step add stripes, then fins and glowing trim.
+	local look = shapeFor(info.step, gold)
+	-- Higher marks inside a step add stripes, then fins.
 	local variant = math.clamp(info.mark * 2 - 1, 1, 10)
 	local trim = look.trim
-	local trimMaterial = if gold or info.step >= 10 or info.mark >= 4 then M.Neon else M.SmoothPlastic
+	local accentB = look.accentB
+	-- Glowing trim makes the accent colours pop against the dark body.
+	local trimMaterial = M.Neon
 	local s = look.chamberScale
 
 	local tool = Instance.new("Tool")
@@ -182,6 +179,7 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 	handle.Size = Vector3.new(0.95, 1.05, 1.7)
 	handle.Color = look.body
 	handle.Material = look.bodyMaterial
+	handle.Reflectance = 0.12
 	finish(handle, handle, tool)
 
 	-- Rounded back cap with a vent ring.
@@ -202,7 +200,7 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 				handle, tool, "Stripe",
 				Vector3.new(0.04, 0.14, 1.5),
 				CFrame.new(side * 0.49, 0.18, 0),
-				trim, trimMaterial
+				accentB, M.Neon
 			)
 		end
 	end
@@ -226,8 +224,8 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 	local chamberEnd = chamberStart - segmentLength * segments
 	local chamberMid = (chamberStart + chamberEnd) / 2
 
-	-- Thin metal cyclone filter down the middle of the glass.
-	tube(handle, tool, "Filter", 0.16, segmentLength * segments - 0.1, chamberMid, rgb(200, 200, 210), M.Metal)
+	-- Glowing cyclone filter down the middle of the glass.
+	tube(handle, tool, "Filter", 0.14, segmentLength * segments - 0.1, chamberMid, accentB, M.Neon)
 	-- A ring band halfway along the glass.
 	tube(handle, tool, "Band", (wide + narrow) / 2 + 0.06, 0.08, chamberMid, trim, trimMaterial)
 
@@ -238,6 +236,48 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 	local mouthZ = chamberEnd - 0.1 - nozzleLength
 	local mouth = tube(handle, tool, "MouthRing", 0.62, 0.14, mouthZ, trim, trimMaterial)
 	mouth.Material = if trimMaterial == M.Neon then M.Neon else M.Rubber
+
+	-- Shiny wires: two cables along each side of the body that run up and
+	-- over onto the chamber, a cage of thin wires along the glass, coils
+	-- round the nozzle and a row of lights on top.
+	local function cable(name: string, from: Vector3, to: Vector3, diameter: number, color: Color3)
+		local length = (to - from).Magnitude
+		local part = Instance.new("Part")
+		part.Name = name
+		part.Shape = Enum.PartType.Cylinder
+		part.Size = Vector3.new(length, diameter, diameter)
+		local mid = (from + to) / 2
+		part.CFrame = handle.CFrame * CFrame.lookAt(mid, to) * CFrame.Angles(0, math.rad(90), 0)
+		part.Color = color
+		part.Material = M.Neon
+		finish(part, handle, tool)
+	end
+	for _, side in { -1, 1 } do
+		local points = {
+			Vector3.new(side * 0.5, -0.2, 0.75),
+			Vector3.new(side * 0.56, 0.3, 0.1),
+			Vector3.new(side * 0.6, 0.38, -0.7),
+			Vector3.new(side * (wide / 2 + 0.03), 0.22, chamberStart - 0.15),
+		}
+		for i = 1, #points - 1 do
+			cable("Wire", points[i], points[i + 1], 0.09, trim)
+		end
+		cable("Wire", points[1] + Vector3.new(0, -0.18, 0), points[2] + Vector3.new(0, -0.2, 0), 0.06, accentB)
+	end
+	for i = 0, 3 do
+		local angle = math.rad(45 + i * 90)
+		local function onGlass(z: number, diameter: number): Vector3
+			local r = diameter / 2 + 0.02
+			return Vector3.new(math.cos(angle) * r, math.sin(angle) * r, z)
+		end
+		cable("CageWire", onGlass(chamberStart - 0.02, wide), onGlass(chamberEnd + 0.02, narrow), 0.045, if i % 2 == 0 then trim else accentB)
+	end
+	for i = 1, 3 do
+		tube(handle, tool, "Coil", 0.54, 0.05, chamberEnd - 0.1 - nozzleLength * (i / 4), if i % 2 == 1 then accentB else trim, M.Neon)
+	end
+	for i = -1, 1 do
+		block(handle, tool, "Light", Vector3.new(0.1, 0.06, 0.1), CFrame.new(i * 0.2, 0.55, -0.62), if i == 0 then trim else accentB, M.Neon)
+	end
 
 	if look.sideIntakes then
 		for _, side in { -1, 1 } do

@@ -6,8 +6,8 @@
 	  * Shop button: teleports you to the nearest shop and opens it.
 	  * Deposit button: teleports you onto the nearest deposit pad (the
 	    server empties your bag as soon as you're on it).
-	  * HEAVENLY VACUUM and INFINITE BAG: your creator items for Robux, each
-	    with a picture of its gold model. IDs live in Shared/Monetization.
+	  * HEAVENLY VACUUM and INFINITE BAG: your creator items for Robux, with
+	    golden vacuum and backpack icons. IDs live in Shared/Monetization.
 ]]
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -21,7 +21,6 @@ local Monetization = require(ReplicatedStorage.Shared.Monetization)
 local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local Types = require(ReplicatedStorage.Shared.Types)
 local ClientState = require(script.Parent.ClientState)
-local ModelPictures = require(script.Parent.ModelPictures)
 
 local SideMenu = {}
 
@@ -183,6 +182,73 @@ local function depositArt(art: Frame)
 	arrow.TextColor3 = rgb(255, 240, 120)
 end
 
+-- Flat cartoon shape with a thick black outline, like the other icons.
+local function shape(parent: Instance, x0: number, y0: number, x1: number, y1: number, color: Color3, radius: number, thickness: number?): Frame
+	local f = Instance.new("Frame")
+	f.Position = UDim2.fromScale(x0, y0)
+	f.Size = UDim2.fromScale(x1 - x0, y1 - y0)
+	f.BackgroundColor3 = color
+	f.BorderSizePixel = 0
+	corner(f, radius)
+	outline(f, thickness or 2.5)
+	f.Parent = parent
+	return f
+end
+
+local GOLD_LIGHT = rgb(255, 236, 120)
+local GOLD = rgb(255, 196, 30)
+local GOLD_DARK = rgb(214, 140, 10)
+
+-- A golden handheld vacuum, tilted, with balls in its glass chamber.
+local function goldenVacuumIcon(art: Frame)
+	local holder = Instance.new("Frame")
+	holder.BackgroundTransparency = 1
+	holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	holder.Position = UDim2.fromScale(0.5, 0.52)
+	holder.Size = UDim2.fromScale(1, 1)
+	holder.Rotation = -28
+	holder.Parent = art
+	-- Carry handle (an outlined loop) on top of the body.
+	local loop = shape(holder, 0.56, 0.16, 0.9, 0.46, GOLD, 8, 3.5)
+	loop.BackgroundTransparency = 1
+	;(loop:FindFirstChildOfClass("UIStroke") :: UIStroke).Color = GOLD_DARK
+	local loopOutline = shape(holder, 0.53, 0.13, 0.93, 0.49, GOLD, 10, 2.5)
+	loopOutline.BackgroundTransparency = 1
+	-- Body
+	local body = shape(holder, 0.52, 0.36, 0.96, 0.72, GOLD, 8)
+	gradient(body, GOLD_LIGHT, GOLD_DARK)
+	-- Glass chamber with balls inside
+	local glass = shape(holder, 0.24, 0.38, 0.56, 0.7, rgb(255, 248, 200), 6)
+	glass.BackgroundTransparency = 0.15
+	for i, ball in { { 0.22, 0.5, rgb(255, 90, 90) }, { 0.52, 0.28, rgb(90, 200, 255) }, { 0.6, 0.6, rgb(120, 230, 90) } } do
+		local b = shape(glass, ball[1] :: number, ball[2] :: number, (ball[1] :: number) + 0.3, (ball[2] :: number) + 0.3, ball[3] :: Color3, 99, 1.5)
+		b.SizeConstraint = Enum.SizeConstraint.RelativeYY
+		b.Name = "Ball" .. i
+	end
+	-- Nozzle and its ring
+	local nozzle = shape(holder, 0.03, 0.47, 0.26, 0.61, GOLD, 4)
+	gradient(nozzle, GOLD_LIGHT, GOLD_DARK)
+	shape(holder, 0.0, 0.43, 0.06, 0.65, GOLD_LIGHT, 3)
+	-- A shine on the body
+	local shine = shape(holder, 0.6, 0.41, 0.84, 0.46, rgb(255, 255, 240), 3, 0)
+	shine.BackgroundTransparency = 0.2
+end
+
+-- A golden backpack: rounded body, top loop, flap with a buckle and a pocket.
+local function goldenBackpackIcon(art: Frame)
+	local loop = shape(art, 0.36, 0.02, 0.64, 0.26, GOLD, 8, 3.5)
+	loop.BackgroundTransparency = 1
+	local body = shape(art, 0.16, 0.18, 0.84, 0.98, GOLD, 12)
+	gradient(body, GOLD_LIGHT, GOLD_DARK)
+	local flap = shape(body, 0, 0, 1, 0.42, GOLD_DARK, 12)
+	gradient(flap, GOLD, GOLD_DARK)
+	shape(body, 0.42, 0.32, 0.58, 0.48, rgb(120, 70, 10), 3, 2)
+	local pocket = shape(body, 0.2, 0.58, 0.8, 0.9, GOLD_LIGHT, 8)
+	gradient(pocket, rgb(255, 245, 170), GOLD)
+	local shine = shape(body, 0.1, 0.48, 0.18, 0.85, rgb(255, 255, 240), 3, 0)
+	shine.BackgroundTransparency = 0.25
+end
+
 -- Where to stand for a level's shop and deposit pad.
 local function nearestLevel(root: BasePart): number
 	local state = ClientState.state
@@ -231,7 +297,7 @@ function SideMenu.new(screen: ScreenGui, handlers: Handlers): Menu
 	corner(money, 14)
 	outline(money, 4)
 	money.Parent = column
-	coin(money, UDim2.new(0, 0, 0.72, 0), UDim2.new(0, 10, 0.5, 0))
+	coin(money, UDim2.fromScale(0.72, 0.72), UDim2.new(0, 10, 0.5, 0))
 	local coinsLabel = bigText({
 		Position = UDim2.fromOffset(70, 6),
 		Size = UDim2.new(1, -80, 1, -12),
@@ -286,51 +352,37 @@ function SideMenu.new(screen: ScreenGui, handlers: Handlers): Menu
 	end)
 
 	-- Creator items -------------------------------------------------------------
-	type Item = { button: TextButton, tag: TextLabel, passId: number, attribute: string }
-	local items: { Item } = {}
-
+	-- As wide as the Shop and Deposit buttons together.
+	local ITEM_WIDTH = 78 * 2 + 10
 	local function creatorItem(order: number, title: string, passId: number, attribute: string, draw: (Frame) -> ())
 		local button = Instance.new("TextButton")
 		button.Name = title
 		button.LayoutOrder = order
-		button.Size = UDim2.fromOffset(250, 84)
+		button.Size = UDim2.fromOffset(ITEM_WIDTH, 78)
 		button.BackgroundColor3 = WHITE
 		button.Text = ""
-		corner(button, 10)
-		outline(button, 3.5)
+		corner(button, 8)
+		outline(button, 3)
 		gradient(button, rgb(255, 238, 120), rgb(255, 170, 20))
 		button.Parent = column
 
-		local picture = Instance.new("Frame")
-		picture.Name = "Picture"
-		picture.Position = UDim2.fromOffset(6, 6)
-		picture.Size = UDim2.new(1, -12, 1, -12)
-		picture.SizeConstraint = Enum.SizeConstraint.RelativeYY
-		picture.BackgroundColor3 = rgb(255, 250, 225)
-		picture.BackgroundTransparency = 0.35
-		corner(picture, 8)
-		outline(picture, 2.5)
-		picture.Parent = button
-		draw(picture)
+		local art = Instance.new("Frame")
+		art.Name = "Icon"
+		art.BackgroundTransparency = 1
+		art.Position = UDim2.fromOffset(6, 6)
+		art.Size = UDim2.new(1, -12, 1, -12)
+		art.SizeConstraint = Enum.SizeConstraint.RelativeYY
+		art.Parent = button
+		draw(art)
 
 		bigText({
-			Position = UDim2.fromOffset(84, 8),
-			Size = UDim2.new(1, -92, 0, 40),
+			Position = UDim2.fromOffset(76, 6),
+			Size = UDim2.new(1, -82, 1, -12),
 			Text = title,
 			TextWrapped = true,
 			TextXAlignment = Enum.TextXAlignment.Left,
 			Parent = button,
 		})
-		local tag = bigText({
-			Position = UDim2.fromOffset(84, 52),
-			Size = UDim2.new(1, -92, 0, 22),
-			TextColor3 = rgb(120, 255, 120),
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Text = "",
-			Parent = button,
-		})
-		local item: Item = { button = button, tag = tag, passId = passId, attribute = attribute }
-		table.insert(items, item)
 
 		-- A slow shine sweeping across so it catches the eye.
 		local shine = button:FindFirstChildOfClass("UIGradient") :: UIGradient
@@ -356,28 +408,8 @@ function SideMenu.new(screen: ScreenGui, handlers: Handlers): Menu
 		end)
 	end
 
-	creatorItem(3, "HEAVENLY VACUUM", Monetization.HEAVENLY_VACUUM_PASS_ID, Monetization.HEAVENLY_ATTRIBUTE, function(frame)
-		ModelPictures.vacuum(frame, #Balance.Vacuums, true)
-	end)
-	creatorItem(4, "INFINITE BAG", Monetization.INFINITE_BAG_PASS_ID, Monetization.INFINITE_ATTRIBUTE, function(frame)
-		ModelPictures.bag(frame, #Balance.Bags, rgb(255, 210, 60), true)
-	end)
-
-	local function refreshItems()
-		for _, item in items do
-			if player:GetAttribute(item.attribute) == true then
-				item.tag.Text = "OWNED"
-			elseif item.passId == 0 then
-				item.tag.Text = "Coming soon"
-			else
-				item.tag.Text = "Buy with Robux"
-			end
-		end
-	end
-	refreshItems()
-	for _, attribute in { Monetization.HEAVENLY_ATTRIBUTE, Monetization.INFINITE_ATTRIBUTE } do
-		player:GetAttributeChangedSignal(attribute):Connect(refreshItems)
-	end
+	creatorItem(3, "HEAVENLY VACUUM", Monetization.HEAVENLY_VACUUM_PASS_ID, Monetization.HEAVENLY_ATTRIBUTE, goldenVacuumIcon)
+	creatorItem(4, "INFINITE BAG", Monetization.INFINITE_BAG_PASS_ID, Monetization.INFINITE_ATTRIBUTE, goldenBackpackIcon)
 
 	-- Shrink a little on small screens (phones).
 	local function fit()
