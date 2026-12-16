@@ -66,6 +66,11 @@ multipliers, vacuum and bag stats, and how prices are worked out. Prices are
 calculated from the pit sizes and multipliers, so they stay in step when you
 change those. The comment at the top of that file explains the curve.
 
+There are 100 vacuums and 100 bags. Tier N opens once you reach level N - 2,
+so three of each are open at level 1 and one more opens per level. Locked
+ones show "Must reach level N" in the shop (`UPGRADE_LEAD` changes how far
+ahead you can buy).
+
 To print the full tables and a time estimate per level, run the balance report
 with the [Luau CLI](https://github.com/luau-lang/luau/releases):
 

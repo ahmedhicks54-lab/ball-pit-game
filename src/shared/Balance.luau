@@ -36,10 +36,16 @@ Balance.FIRST_PIT_SIZE = 2500 -- balls in the level 1 pit
 Balance.PIT_GROWTH_PER_LEVEL = 25 -- each pit has this many more balls than the last
 Balance.MULTIPLIER_GROWTH = 1.15 -- each deposit pad pays about this many times the last
 
--- Share of a level's first clear payout that each upgrade bought there costs.
-Balance.BAG_PRICE_SHARE_FIRST = 0.20 -- first bag upgrade of a level
-Balance.BAG_PRICE_SHARE_SECOND = 0.35 -- second bag upgrade of a level
-Balance.VACUUM_PRICE_SHARE = 0.35 -- the vacuum upgrade of a level
+-- There are 100 vacuums and 100 bags (tier 1 of each is free). Tier N needs
+-- you to have reached level N - UPGRADE_LEAD, so three of each are open at
+-- level 1 and one more opens with every level you reach.
+Balance.UPGRADE_COUNT = 100
+Balance.UPGRADE_LEAD = 2
+-- Price = this share of the clear payout of the level that unlocks it.
+Balance.VACUUM_PRICE_SHARE = 0.35
+Balance.BAG_PRICE_SHARE = 0.55
+-- Tier 2 shares level 1 with tier 3, so it costs less.
+Balance.FIRST_UPGRADE_DISCOUNT = 0.45
 
 -- Physical ball size (studs). A Roblox character is about 5 studs tall.
 Balance.BALL_DIAMETER = 0.6
@@ -51,44 +57,48 @@ Balance.COLOR_VALUE = 1
 
 -- Upgrades ----------------------------------------------------------------
 
--- Vacuum tier 1 is what you start with. Tier N (N >= 2) is meant to be bought
--- during level N - 1.
+-- Vacuum stats grow a little every tier, alongside the pits.
 Balance.VACUUM_START_SUCK_RATE = 50 -- balls per second the nozzle swallows
 Balance.VACUUM_SUCK_GROWTH = 1.02 -- per tier
 Balance.VACUUM_START_RANGE = 8 -- studs; balls closer than this get pulled
 Balance.VACUUM_MAX_RANGE = 20 -- range at the last tier
 Balance.VACUUM_START_PULL_SPEED = 22 -- studs/second balls fly toward you
 Balance.VACUUM_MAX_PULL_SPEED = 50
--- Like the bags, every vacuum is an "<adjective> Vacuum", climbing a
--- ladder of adjectives with I, II, III ... inside each one. Each adjective
--- has its own colour (see VacuumModel) and later ones get fancier shapes.
-Balance.VACUUM_STEPS = {
-	"Dusty",
-	"Trusty",
-	"Zippy",
-	"Speedy",
-	"Turbo",
-	"Hyper",
-	"Mighty",
-	"Blazing",
-	"Electric",
-	"Frosty",
-	"Toxic",
-	"Royal",
-	"Crystal",
-	"Shadow",
-	"Cosmic",
-	"Galactic",
-	"Celestial",
-	"Mythic",
-	"Legendary",
-	"Godly",
-}
 
--- Bag tier 1 is what you start with. Tiers 2 and 3 are meant to be bought
--- during level 1, tiers 4 and 5 during level 2, and so on.
+-- Each vacuum is named after its colour, and its glowing wires are that
+-- colour: "Crimson Vacuum" has red wires, "Cobalt Vacuum" blue ones. After
+-- the 20 colours come round, each comes back with a power word in front
+-- ("Turbo Crimson Vacuum"), a sleeker body and fancier parts. Neighbouring
+-- tiers are always different colours.
+-- (Colours are plain RGB numbers so the CLI balance report can load this.)
+export type VacuumColor = { name: string, rgb: { number } }
+Balance.VACUUM_COLORS = {
+	{ name = "Crimson", rgb = { 235, 20, 40 } },
+	{ name = "Tangerine", rgb = { 255, 120, 10 } },
+	{ name = "Lemon", rgb = { 255, 235, 30 } },
+	{ name = "Lime", rgb = { 150, 255, 30 } },
+	{ name = "Emerald", rgb = { 0, 215, 90 } },
+	{ name = "Teal", rgb = { 0, 205, 185 } },
+	{ name = "Aqua", rgb = { 0, 235, 255 } },
+	{ name = "Cobalt", rgb = { 25, 95, 255 } },
+	{ name = "Violet", rgb = { 145, 60, 255 } },
+	{ name = "Magenta", rgb = { 255, 30, 200 } },
+	{ name = "Rose", rgb = { 255, 105, 150 } },
+	{ name = "Amber", rgb = { 255, 170, 0 } },
+	{ name = "Mint", rgb = { 120, 255, 190 } },
+	{ name = "Sky", rgb = { 100, 190, 255 } },
+	{ name = "Indigo", rgb = { 80, 45, 220 } },
+	{ name = "Ruby", rgb = { 200, 0, 70 } },
+	{ name = "Toxic", rgb = { 190, 255, 0 } },
+	{ name = "Frost", rgb = { 200, 245, 255 } },
+	{ name = "Lava", rgb = { 255, 70, 0 } },
+	{ name = "Pearl", rgb = { 255, 255, 255 } },
+} :: { VacuumColor }
+Balance.VACUUM_RANKS = { "", "Turbo", "Hyper", "Mega", "Ultra" }
+
+-- Bag tier 1 is what you start with.
 Balance.BAG_START_CAPACITY = 125
-Balance.BAG_GROWTH = 1.012 -- per tier (two tiers per level)
+Balance.BAG_GROWTH = 1.024 -- per tier
 -- Every bag is a "<size> Vacuum Bag". The sizes are spread evenly over
 -- the tiers with I, II, III ... inside each size, ending on Titanic.
 Balance.BAG_SIZES = {
@@ -132,19 +142,19 @@ export type VacuumInfo = {
 	tier: number,
 	name: string,
 	price: number, -- 0 for tier 1
-	boughtInLevel: number?, -- the level this upgrade is meant for
+	requiredLevel: number, -- the level you must have reached to buy it
 	suckRate: number,
 	range: number,
 	pullSpeed: number,
-	step: number, -- index into VACUUM_STEPS; picks the model's colour and shape
-	mark: number, -- I, II, III ... inside the step
+	colorIndex: number, -- index into VACUUM_COLORS: the wire colour
+	rank: number, -- index into VACUUM_RANKS: body and shape fanciness
 }
 
 export type BagInfo = {
 	tier: number,
 	name: string,
 	price: number,
-	boughtInLevel: number?,
+	requiredLevel: number,
 	capacity: number,
 }
 
@@ -181,9 +191,18 @@ local function groupOf(tier: number, tierCount: number, groups: number): (number
 	return index, tier - firstTier + 1
 end
 
-local function vacuumName(tier: number, tierCount: number): (string, number, number)
-	local step, mark = groupOf(tier, tierCount, #Balance.VACUUM_STEPS)
-	return `{Balance.VACUUM_STEPS[step]} Vacuum {ROMAN[mark] or tostring(mark)}`, step, mark
+local function vacuumLook(tier: number): (number, number)
+	local colors = #Balance.VACUUM_COLORS
+	local colorIndex = (tier - 1) % colors + 1
+	local rank = math.min(#Balance.VACUUM_RANKS, (tier - 1) // colors + 1)
+	return colorIndex, rank
+end
+
+local function vacuumName(tier: number): string
+	local colorIndex, rank = vacuumLook(tier)
+	local prefix = Balance.VACUUM_RANKS[rank]
+	local colorName = Balance.VACUUM_COLORS[colorIndex].name
+	return if prefix == "" then `{colorName} Vacuum` else `{prefix} {colorName} Vacuum`
 end
 
 local function bagName(tier: number, tierCount: number): string
@@ -213,44 +232,47 @@ local function payoutOf(level: number): number
 	return Balance.Levels[math.clamp(level, 1, Balance.LEVEL_COUNT)].clearPayout
 end
 
--- One vacuum per level, plus the starting one.
-local vacuumCount = Balance.LEVEL_COUNT + 1
+local function requiredLevelOf(tier: number): number
+	return math.clamp(tier - Balance.UPGRADE_LEAD, 1, Balance.LEVEL_COUNT)
+end
+Balance.requiredLevelOf = requiredLevelOf
+
+local function upgradePrice(tier: number, share: number): number
+	if tier <= 1 then
+		return 0
+	end
+	local discount = if tier == 2 then Balance.FIRST_UPGRADE_DISCOUNT else 1
+	return nicePrice(payoutOf(requiredLevelOf(tier)) * share * discount)
+end
+
+local upgradeCount = Balance.UPGRADE_COUNT
 Balance.Vacuums = {} :: { VacuumInfo }
-for tier = 1, vacuumCount do
-	local level = if tier >= 2 then tier - 1 else nil
-	local t = (tier - 1) / (vacuumCount - 1)
-	local name, step, mark = vacuumName(tier, vacuumCount)
+for tier = 1, upgradeCount do
+	local t = (tier - 1) / (upgradeCount - 1)
+	local colorIndex, rank = vacuumLook(tier)
 	table.insert(Balance.Vacuums, {
 		tier = tier,
-		name = name,
-		price = if level then nicePrice(payoutOf(level) * Balance.VACUUM_PRICE_SHARE) else 0,
-		boughtInLevel = level,
+		name = vacuumName(tier),
+		price = upgradePrice(tier, Balance.VACUUM_PRICE_SHARE),
+		requiredLevel = requiredLevelOf(tier),
 		suckRate = math.floor(Balance.VACUUM_START_SUCK_RATE * Balance.VACUUM_SUCK_GROWTH ^ (tier - 1) + 0.5),
 		range = math.floor(
 			(Balance.VACUUM_START_RANGE + (Balance.VACUUM_MAX_RANGE - Balance.VACUUM_START_RANGE) * t) * 10 + 0.5
 		) / 10,
 		pullSpeed = Balance.VACUUM_START_PULL_SPEED
 			+ (Balance.VACUUM_MAX_PULL_SPEED - Balance.VACUUM_START_PULL_SPEED) * t,
-		step = step,
-		mark = mark,
+		colorIndex = colorIndex,
+		rank = rank,
 	})
 end
 
--- Two bags per level, plus the starting one.
-local bagCount = Balance.LEVEL_COUNT * 2 + 1
 Balance.Bags = {} :: { BagInfo }
-for tier = 1, bagCount do
-	local level = if tier >= 2 then tier // 2 else nil
-	local price = 0
-	if level then
-		local share = if tier % 2 == 0 then Balance.BAG_PRICE_SHARE_FIRST else Balance.BAG_PRICE_SHARE_SECOND
-		price = nicePrice(payoutOf(level) * share)
-	end
+for tier = 1, upgradeCount do
 	table.insert(Balance.Bags, {
 		tier = tier,
-		name = bagName(tier, bagCount),
-		price = price,
-		boughtInLevel = level,
+		name = bagName(tier, upgradeCount),
+		price = upgradePrice(tier, Balance.BAG_PRICE_SHARE),
+		requiredLevel = requiredLevelOf(tier),
 		capacity = roundTo5(Balance.BAG_START_CAPACITY * Balance.BAG_GROWTH ^ (tier - 1)),
 	})
 end
@@ -263,12 +285,12 @@ Balance.HEAVENLY_VACUUM = (function(): VacuumInfo
 		tier = top.tier,
 		name = "Heavenly Vacuum",
 		price = 0,
-		boughtInLevel = nil,
+		requiredLevel = 1,
 		suckRate = top.suckRate * 2,
 		range = top.range + 6,
 		pullSpeed = top.pullSpeed * 1.3,
-		step = top.step,
-		mark = top.mark,
+		colorIndex = top.colorIndex,
+		rank = top.rank,
 	}
 end)()
 Balance.INFINITE_BAG_CAPACITY = 1e12 -- "infinite": shown as ∞

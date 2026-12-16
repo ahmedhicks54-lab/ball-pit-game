@@ -19,6 +19,7 @@ local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local Types = require(ReplicatedStorage.Shared.Types)
 local ClientState = require(script.Parent.ClientState)
 local ModelPictures = require(script.Parent.ModelPictures)
+local SideMenu = require(script.Parent.SideMenu)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Buy = Remotes:WaitForChild("Buy") :: RemoteFunction
@@ -67,7 +68,7 @@ local CARD_STYLES: { CardStyle } = {
 	},
 }
 
-local SHOP_LOOKAHEAD = 4
+local SHOP_LOOKAHEAD = 4 -- the next 3 you can open plus 1 locked one
 
 ---------------------------------------------------------------------------
 -- Small helpers
@@ -173,10 +174,12 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 
 	local icon = Instance.new("Frame")
 	icon.Name = "Icon"
-	icon.Position = UDim2.fromOffset(6, 3)
-	icon.Size = UDim2.fromOffset(TITLE_HEIGHT - 6, TITLE_HEIGHT - 6)
+	icon.Position = UDim2.fromOffset(8, 5)
+	icon.Size = UDim2.fromOffset(TITLE_HEIGHT - 10, TITLE_HEIGHT - 10)
 	icon.BackgroundTransparency = 1
 	icon.Parent = titleBar
+	-- Same red basket as the Shop button.
+	SideMenu.basket(icon)
 
 	text({
 		Position = UDim2.fromOffset(TITLE_HEIGHT + 2, 6),
@@ -185,8 +188,8 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 		Parent = titleBar,
 	})
 	local coinsLabel = text({
-		Position = UDim2.new(0.2, TITLE_HEIGHT, 0, 12),
-		Size = UDim2.new(0.2, 0, 1, -24),
+		Position = UDim2.fromOffset(TITLE_HEIGHT + 100, 13),
+		Size = UDim2.new(0.5, -(TITLE_HEIGHT + 112), 1, -26),
 		TextColor3 = rgb(255, 240, 120),
 		Text = "",
 		Parent = titleBar,
@@ -195,7 +198,7 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 	local tabs = Instance.new("Frame")
 	tabs.AnchorPoint = Vector2.new(1, 0)
 	tabs.Position = UDim2.new(1, -8, 0, 7)
-	tabs.Size = UDim2.new(0.55, 0, 1, -14)
+	tabs.Size = UDim2.new(0.5, 0, 1, -14)
 	tabs.BackgroundTransparency = 1
 	tabs.Parent = titleBar
 	local tabLayout = Instance.new("UIListLayout")
@@ -389,10 +392,6 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 			end
 		end
 		table.clear(cards)
-		for _, child in icon:GetChildren() do
-			child:Destroy()
-		end
-		ModelPictures.vacuum(icon, state.vacuumTier, state.heavenlyVacuum)
 
 		local owned = if tab == "Vacuum" then state.vacuumTier else state.bagTier
 		local count = if tab == "Vacuum" then #Balance.Vacuums else #Balance.Bags
@@ -426,8 +425,20 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 				slot = cardContents(card, b.name, `Tier {tier}`, `Holds {Balance.formatNumber(b.capacity)}`, "balls")
 				ModelPictures.bag(slot, tier, levelColor(), false)
 			end
+			local required = Balance.requiredLevelOf(tier)
 			local entry: Card = { tier = tier, price = price }
-			if isOwned then
+			if not isOwned and state.unlockedLevel < required then
+				-- Locked until you get further: the next parts are worth it.
+				card.BackgroundColor3 = OWNED_GREY
+				local gradientOnCard = card:FindFirstChildOfClass("UIGradient")
+				if gradientOnCard then
+					gradientOnCard:Destroy()
+				end
+				local locked = priceButton(card, `Must reach level {required}`, false)
+				locked.BackgroundColor3 = rgb(90, 90, 98)
+				locked.AutoButtonColor = false
+				locked.Size = UDim2.new(1, -104, 0, 24)
+			elseif isOwned then
 				local equipped = priceButton(card, "Equipped", false)
 				equipped.BackgroundColor3 = rgb(120, 120, 128)
 				equipped.AutoButtonColor = false
@@ -468,7 +479,7 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 			return
 		end
 		coinsLabel.Text = `{Balance.formatNumber(state.coins)} coins`
-		local key = `{tab}:{state.vacuumTier}:{state.bagTier}`
+		local key = `{tab}:{state.vacuumTier}:{state.bagTier}:{state.unlockedLevel}`
 		if key ~= builtKey then
 			builtKey = key
 			rebuild(state)

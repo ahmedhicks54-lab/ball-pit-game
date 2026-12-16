@@ -161,6 +161,8 @@ local function basket(art: Frame)
 	handle.Parent = art
 end
 
+SideMenu.basket = basket
+
 -- A coin dropping onto a green pad, for the deposit button.
 local function depositArt(art: Frame)
 	local pad = Instance.new("Frame")

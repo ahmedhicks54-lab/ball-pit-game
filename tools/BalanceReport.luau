@@ -6,7 +6,7 @@
 	    luau tools/BalanceReport.luau          (sample of levels)
 	    luau tools/BalanceReport.luau all      (every level)
 
-	The estimate assumes you buy the upgrades meant for each level (see
+	The estimate assumes you buy each upgrade as soon as its level opens it (see
 	src/shared/Balance.luau) and walk at 16 studs/second.
 ]]
 
@@ -29,19 +29,25 @@ local function row(...: string)
 end
 
 local f = Balance.formatNumber
-row(pad("level", 5), pad("balls", 6), pad("mult", 7), pad("payout", 8), pad("pit", 6), pad("vacuum (price)", 28), pad("bag cap", 8), pad("trips", 6), pad("time", 6), pad("spend", 7))
+row(pad("level", 5), pad("balls", 6), pad("mult", 7), pad("payout", 8), pad("pit", 6), pad("vacuum (price)", 36), pad("bag cap", 8), pad("trips", 6), pad("time", 6), pad("spend", 7))
 local total = 0
 for _, level in Balance.Levels do
 	local i = level.index
-	local vacuum = Balance.getVacuum(i) -- tier i when arriving at level i
-	local bag = Balance.getBag(2 * i - 1) -- bags bought before level i
+	-- Arriving at level i you own what level i - 1 unlocked.
+	local owned = math.max(1, i - 1 + Balance.UPGRADE_LEAD)
+	local vacuum = Balance.getVacuum(owned)
+	local bag = Balance.getBag(owned)
 	local segment = Layout.Segments[i]
 	local trips = math.ceil(level.pitSize / bag.capacity)
 	local suckTime = level.pitSize / vacuum.suckRate
 	local oneWay = (segment.pitCenterX - segment.depositX) + 4
 	local levelTime = suckTime + trips * (2 * oneWay / WALK_SPEED + TRIP_OVERHEAD)
 	total += levelTime
-	local spend = Balance.getVacuum(i + 1).price + Balance.getBag(2 * i).price + Balance.getBag(2 * i + 1).price
+	-- What level i unlocks (level 1 opens tiers 2 and 3).
+	local spend = Balance.getVacuum(owned + 1).price + Balance.getBag(owned + 1).price
+	if i == 1 then
+		spend += Balance.getVacuum(2).price + Balance.getBag(2).price
+	end
 	if showAll or SAMPLE[i] then
 		row(
 			pad(i, 5),
@@ -49,7 +55,7 @@ for _, level in Balance.Levels do
 			pad(Balance.formatMultiplier(level.multiplier), 7),
 			pad(f(level.clearPayout), 8),
 			pad(segment.pitLength .. "x" .. segment.pitHalfWidth * 2, 6),
-			pad(`{vacuum.name} {vacuum.suckRate}/s ({f(vacuum.price)})`, 28),
+			pad(`{vacuum.name} {vacuum.suckRate}/s ({f(vacuum.price)})`, 36),
 			pad(bag.capacity, 8),
 			pad(trips, 6),
 			pad(string.format("%.1fm", levelTime / 60), 6),

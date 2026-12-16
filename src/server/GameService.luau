@@ -286,7 +286,7 @@ local function onBuy(player: Player, track: any, tier: any): (boolean, string)
 
 	local data = session.profile.data
 	local current: number
-	local item: { price: number, name: string }?
+	local item: { price: number, name: string, requiredLevel: number }?
 	if track == "Vacuum" then
 		current = data.vacuumTier
 		item = Balance.Vacuums[tier]
@@ -302,6 +302,9 @@ local function onBuy(player: Player, track: any, tier: any): (boolean, string)
 	end
 	if tier ~= current + 1 or not item then
 		return false, "Buy the one before it first."
+	end
+	if data.unlockedLevel < item.requiredLevel then
+		return false, `Must reach level {item.requiredLevel} first.`
 	end
 	if data.coins < item.price then
 		return false, "Not enough coins."

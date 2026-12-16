@@ -5,10 +5,10 @@
 
 	The model is a handheld cyclone vacuum: a motor body at the back, a clear
 	tapered glass chamber in the middle (the client shows the balls swirling
-	in it) and a slim nozzle with a ring at the mouth. Each adjective step in
-	Balance.VACUUM_STEPS has its own colours, the shape grows fancier along
-	the ladder, and higher marks inside a step add stripes, fins and glowing
-	trim. The Heavenly Vacuum is the top model in gold.
+	in it) and a slim nozzle with a ring at the mouth. Each vacuum's glowing
+	wires and trim are the colour in its name, and higher ranks add fins,
+	side scoops, a halo and sparkles. The Heavenly Vacuum is the top model
+	in gold.
 
 	Everything is welded to the Handle and is massless with no collisions, so
 	it never pushes balls or the character around. The client finds these by
@@ -37,54 +37,31 @@ local function rgb(r: number, g: number, b: number): Color3
 	return Color3.fromRGB(r, g, b)
 end
 
--- Every vacuum has a black or dark grey body. What makes each adjective
--- step look different is its two accent colours: the shiny glowing wires,
--- rings, grip and trim. The shape also grows fancier along the ladder.
-type Accents = { a: Color3, b: Color3 }
-local ACCENTS: { Accents } = {
-	{ a = rgb(200, 200, 212), b = rgb(170, 120, 80) }, -- Dusty: silver, bronze
-	{ a = rgb(240, 30, 45), b = rgb(255, 255, 255) }, -- Trusty: red, white
-	{ a = rgb(255, 130, 15), b = rgb(255, 245, 225) }, -- Zippy: orange, cream
-	{ a = rgb(255, 228, 20), b = rgb(255, 120, 0) }, -- Speedy: yellow, orange
-	{ a = rgb(140, 255, 30), b = rgb(0, 230, 255) }, -- Turbo: lime, cyan
-	{ a = rgb(0, 225, 110), b = rgb(255, 235, 40) }, -- Hyper: emerald, yellow
-	{ a = rgb(0, 225, 215), b = rgb(255, 120, 30) }, -- Mighty: teal, orange
-	{ a = rgb(255, 70, 0), b = rgb(255, 210, 0) }, -- Blazing: fire, flame
-	{ a = rgb(30, 140, 255), b = rgb(200, 245, 255) }, -- Electric: blue, spark
-	{ a = rgb(150, 235, 255), b = rgb(255, 255, 255) }, -- Frosty: ice, snow
-	{ a = rgb(170, 255, 0), b = rgb(170, 40, 255) }, -- Toxic: acid, purple
-	{ a = rgb(140, 50, 255), b = rgb(255, 200, 40) }, -- Royal: purple, gold
-	{ a = rgb(255, 100, 210), b = rgb(255, 235, 250) }, -- Crystal: pink, pearl
-	{ a = rgb(190, 30, 255), b = rgb(255, 20, 50) }, -- Shadow: violet, blood red
-	{ a = rgb(40, 60, 255), b = rgb(255, 80, 200) }, -- Cosmic: deep blue, pink
-	{ a = rgb(255, 40, 220), b = rgb(0, 240, 255) }, -- Galactic: magenta, cyan
-	{ a = rgb(255, 255, 255), b = rgb(80, 230, 255) }, -- Celestial: white, sky
-	{ a = rgb(220, 0, 30), b = rgb(255, 190, 30) }, -- Mythic: crimson, gold
-	{ a = rgb(255, 140, 0), b = rgb(150, 40, 255) }, -- Legendary: orange, purple
-	{ a = rgb(255, 255, 255), b = rgb(255, 90, 200) }, -- Godly: white, pink
-}
-
-local BLACK_BODY = rgb(18, 18, 22)
-local GREY_BODY = rgb(52, 54, 60)
+-- Every vacuum has a near-black body with a hint of its colour, and its
+-- glowing wires, rings and trim are the colour in its name (Balance.
+-- VACUUM_COLORS). Higher ranks ("Turbo", "Hyper" ...) get a glossier body
+-- and fancier parts.
 local GOLD_BODY = rgb(255, 196, 40)
-local GOLD_ACCENTS: Accents = { a = rgb(255, 244, 170), b = rgb(255, 255, 255) }
+local GOLD_ACCENT = rgb(255, 244, 170)
 
 type FullLook = Look & { accentB: Color3 }
 
-local function shapeFor(step: number, gold: boolean?): FullLook
-	local accents = if gold then GOLD_ACCENTS else (ACCENTS[step] or ACCENTS[1])
-	local body = if gold then GOLD_BODY elseif step % 2 == 1 then BLACK_BODY else GREY_BODY
+local function shapeFor(info: Balance.VacuumInfo, gold: boolean?): FullLook
+	local entry = Balance.VACUUM_COLORS[info.colorIndex] or Balance.VACUUM_COLORS[1]
+	local accent = if gold then GOLD_ACCENT else rgb(entry.rgb[1], entry.rgb[2], entry.rgb[3])
+	local rank = info.rank
+	local body = if gold then GOLD_BODY else rgb(16, 16, 20):Lerp(accent, 0.14)
 	return {
 		body = body,
-		bodyMaterial = if gold then M.Foil else M.SmoothPlastic,
-		trim = accents.a,
-		accentB = accents.b,
-		glass = Color3.fromRGB(215, 220, 230):Lerp(accents.a, 0.3),
-		chamberScale = 1 + 0.02 * (step - 1),
-		nozzleLength = 0.8 + 0.02 * (step - 1),
-		fins = step >= 6,
-		sideIntakes = step >= 9,
-		halo = step >= 15,
+		bodyMaterial = if gold then M.Foil elseif rank >= 3 then M.Metal else M.SmoothPlastic,
+		trim = accent,
+		accentB = accent:Lerp(Color3.new(1, 1, 1), 0.55),
+		glass = Color3.fromRGB(215, 220, 230):Lerp(accent, 0.3),
+		chamberScale = 1 + 0.004 * (info.tier - 1),
+		nozzleLength = 0.8 + 0.004 * (info.tier - 1),
+		fins = rank >= 2,
+		sideIntakes = rank >= 3,
+		halo = rank >= 4,
 	}
 end
 
@@ -154,9 +131,8 @@ end
 -- the Heavenly Vacuum (pass the top tier for it).
 function VacuumModel.build(tier: number, gold: boolean?): Tool
 	local info = Balance.getVacuum(tier)
-	local look = shapeFor(info.step, gold)
-	-- Higher marks inside a step add stripes, then fins.
-	local variant = math.clamp(info.mark * 2 - 1, 1, 10)
+	local look = shapeFor(info, gold)
+	local variant = 2 -- side stripes on every vacuum
 	local trim = look.trim
 	local accentB = look.accentB
 	-- Glowing trim makes the accent colours pop against the dark body.
@@ -179,7 +155,7 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 	handle.Size = Vector3.new(0.95, 1.05, 1.7)
 	handle.Color = look.body
 	handle.Material = look.bodyMaterial
-	handle.Reflectance = 0.12
+	handle.Reflectance = 0.06 + 0.06 * info.rank
 	finish(handle, handle, tool)
 
 	-- Rounded back cap with a vent ring.
@@ -290,7 +266,7 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 		end
 	end
 
-	if look.fins or variant >= 4 then
+	if look.fins then
 		for _, angle in { -50, 50, 180 } do
 			local fin = block(
 				handle, tool, "Fin",
@@ -307,7 +283,7 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 		halo.Transparency = 0.25
 	end
 
-	if info.step >= 17 or gold then
+	if info.rank >= 5 or gold then
 		local sparkleAttachment = Instance.new("Attachment")
 		sparkleAttachment.Name = "Sparkle"
 		sparkleAttachment.Position = Vector3.new(0, 0, chamberMid)
