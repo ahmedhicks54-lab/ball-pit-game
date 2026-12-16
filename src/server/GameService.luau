@@ -80,6 +80,9 @@ local function sendPlayerState(session: Session)
 		ackSeq = session.ackSeq,
 	}
 	PlayerStateRemote:FireClient(session.player, state)
+	-- VacuumTool and everyone's clients read these to dress the character.
+	session.player:SetAttribute("VacuumTier", data.vacuumTier)
+	session.player:SetAttribute("BagTier", data.bagTier)
 end
 
 local function sendPit(session: Session, level: number, refill: boolean)

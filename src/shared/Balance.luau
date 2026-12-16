@@ -59,34 +59,62 @@ Balance.VACUUM_START_RANGE = 8 -- studs; balls closer than this get pulled
 Balance.VACUUM_MAX_RANGE = 20 -- range at the last tier
 Balance.VACUUM_START_PULL_SPEED = 22 -- studs/second balls fly toward you
 Balance.VACUUM_MAX_PULL_SPEED = 50
-Balance.VACUUM_NAMES = {
-	"Dusty Mini",
-	"Hand Vac",
-	"Upright",
-	"Canister",
-	"Shop Vac",
-	"Turbo Vac",
+-- Ten vacuum families, each with its own look, and ten tiers in each
+-- (the last family gets the final extra tier). A tier's name is its family
+-- name with a prefix from VACUUM_PREFIXES, e.g. "Turbo Whirlwind".
+Balance.VACUUM_FAMILIES = {
+	"Dust Bunny",
+	"Gobbler",
+	"Whirlwind",
+	"Thunder Gulp",
 	"Cyclone",
-	"Hurricane",
-	"Tornado",
+	"Tempest",
+	"Meteor",
+	"Supernova",
+	"Void Eater",
 	"Black Hole",
+}
+Balance.VACUUM_PREFIXES = {
+	"", -- the first of each family is just its name
+	"Turbo",
+	"Hyper",
+	"Mega",
+	"Ultra",
+	"Royal",
+	"Golden",
+	"Prism",
+	"Cosmic",
+	"Legendary",
+	"Infinity",
 }
 
 -- Bag tier 1 is what you start with. Tiers 2 and 3 are meant to be bought
 -- during level 1, tiers 4 and 5 during level 2, and so on.
 Balance.BAG_START_CAPACITY = 125
 Balance.BAG_GROWTH = 1.012 -- per tier (two tiers per level)
-Balance.BAG_NAMES = {
-	"Paper Bag",
-	"Tote",
-	"Backpack",
-	"Duffel",
-	"Laundry Bag",
-	"Hiking Pack",
-	"Barrel Bag",
-	"Tank Bag",
-	"Silo Bag",
-	"Bag of Holding",
+-- Every bag is a "<size> Vacuum Bag". The sizes are spread evenly over
+-- the tiers with I, II, III ... inside each size, ending on Titanic.
+Balance.BAG_SIZES = {
+	"Tiny",
+	"Small",
+	"Medium",
+	"Big",
+	"Large",
+	"Huge",
+	"Giant",
+	"Jumbo",
+	"Massive",
+	"Enormous",
+	"Colossal",
+	"Gigantic",
+	"Mammoth",
+	"Monstrous",
+	"Immense",
+	"Mighty",
+	"Gargantuan",
+	"Monumental",
+	"Legendary",
+	"Titanic",
 }
 
 -- Movement -------------------------------------------------------------------
@@ -111,6 +139,8 @@ export type VacuumInfo = {
 	suckRate: number,
 	range: number,
 	pullSpeed: number,
+	family: number, -- index into VACUUM_FAMILIES; picks the model's look
+	variant: number, -- 1 for the first of a family, higher is fancier
 }
 
 export type BagInfo = {
@@ -141,16 +171,35 @@ local function roundTo5(value: number): number
 	return math.floor(value / 5 + 0.5) * 5
 end
 
--- "Hand Vac III", "Cyclone VII", ... spreads the names evenly over the tiers.
 local ROMAN = {
 	"I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X",
 	"XI", "XII", "XIII", "XIV", "XV", "XVI", "XVII", "XVIII", "XIX", "XX", "XXI",
 }
-local function tierName(names: { string }, tier: number, tierCount: number): string
-	local perName = math.ceil(tierCount / #names)
-	local nameIndex = math.min(#names, (tier - 1) // perName + 1)
-	local mark = (tier - 1) % perName + 1
-	return `{names[nameIndex]} {ROMAN[mark] or tostring(mark)}`
+
+-- Which of `groups` names a tier belongs to, spreading the tiers evenly so
+-- the first tier gets the first name and the last tier gets the last name.
+local function groupOf(tier: number, tierCount: number, groups: number): (number, number)
+	local index = math.floor((tier - 1) * groups / tierCount) + 1
+	local firstTier = math.ceil((index - 1) * tierCount / groups) + 1
+	return index, tier - firstTier + 1
+end
+
+local function vacuumFamily(tier: number): (number, number)
+	local families = #Balance.VACUUM_FAMILIES
+	local family = math.min(families, (tier - 1) // 10 + 1)
+	return family, tier - (family - 1) * 10
+end
+
+local function vacuumName(tier: number): string
+	local family, variant = vacuumFamily(tier)
+	local prefix = Balance.VACUUM_PREFIXES[variant] or Balance.VACUUM_PREFIXES[#Balance.VACUUM_PREFIXES]
+	local base = Balance.VACUUM_FAMILIES[family]
+	return if prefix == "" then base else `{prefix} {base}`
+end
+
+local function bagName(tier: number, tierCount: number): string
+	local index, mark = groupOf(tier, tierCount, #Balance.BAG_SIZES)
+	return `{Balance.BAG_SIZES[index]} Vacuum Bag {ROMAN[mark] or tostring(mark)}`
 end
 
 local GOLDEN = 0.618033988749895
@@ -181,9 +230,10 @@ Balance.Vacuums = {} :: { VacuumInfo }
 for tier = 1, vacuumCount do
 	local level = if tier >= 2 then tier - 1 else nil
 	local t = (tier - 1) / (vacuumCount - 1)
+	local family, variant = vacuumFamily(tier)
 	table.insert(Balance.Vacuums, {
 		tier = tier,
-		name = tierName(Balance.VACUUM_NAMES, tier, vacuumCount),
+		name = vacuumName(tier),
 		price = if level then nicePrice(payoutOf(level) * Balance.VACUUM_PRICE_SHARE) else 0,
 		boughtInLevel = level,
 		suckRate = math.floor(Balance.VACUUM_START_SUCK_RATE * Balance.VACUUM_SUCK_GROWTH ^ (tier - 1) + 0.5),
@@ -192,6 +242,8 @@ for tier = 1, vacuumCount do
 		) / 10,
 		pullSpeed = Balance.VACUUM_START_PULL_SPEED
 			+ (Balance.VACUUM_MAX_PULL_SPEED - Balance.VACUUM_START_PULL_SPEED) * t,
+		family = family,
+		variant = variant,
 	})
 end
 
@@ -207,7 +259,7 @@ for tier = 1, bagCount do
 	end
 	table.insert(Balance.Bags, {
 		tier = tier,
-		name = tierName(Balance.BAG_NAMES, tier, bagCount),
+		name = bagName(tier, bagCount),
 		price = price,
 		boughtInLevel = level,
 		capacity = roundTo5(Balance.BAG_START_CAPACITY * Balance.BAG_GROWTH ^ (tier - 1)),

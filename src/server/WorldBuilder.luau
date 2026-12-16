@@ -1,11 +1,14 @@
 --!strict
 --[[
 	WorldBuilder: builds the shared, static parts of the world on the server
-	from Layout + Balance: floors, pit rims, shops, deposit pads, signs and the
-	conveyor belt.
+	from Layout + Balance: the tiled hall with marble walls, the red leather
+	cushion around each pit, shops, deposit pads, signs and the conveyor belt.
 
 	The parts that are different for every player (balls, red glass walls with
 	counters, refill pipes) are built on the client in WorldView.
+
+	Looks come from Roblox's built-in materials (CeramicTiles, Marble,
+	Leather, ...), so no textures need uploading.
 ]]
 
 local Lighting = game:GetService("Lighting")
@@ -16,20 +19,26 @@ local Layout = require(ReplicatedStorage.Shared.Layout)
 
 local WorldBuilder = {}
 
+local M = Enum.Material
+
 local COLORS = {
-	floor = Color3.fromRGB(236, 240, 245),
-	lobby = Color3.fromRGB(214, 226, 240),
-	pitFloor = Color3.fromRGB(120, 180, 235),
-	rim = Color3.fromRGB(255, 255, 255),
-	shop = Color3.fromRGB(255, 196, 92),
-	shopRoof = Color3.fromRGB(240, 90, 90),
-	deposit = Color3.fromRGB(80, 210, 120),
-	belt = Color3.fromRGB(60, 64, 72),
-	beltArrow = Color3.fromRGB(255, 214, 64),
-	trophy = Color3.fromRGB(255, 200, 40),
-	wall = Color3.fromRGB(205, 220, 240),
-	ceiling = Color3.fromRGB(245, 245, 250),
-	light = Color3.fromRGB(255, 250, 235),
+	floorTile = Color3.fromRGB(222, 225, 229),
+	rug = Color3.fromRGB(120, 18, 28),
+	marble = Color3.fromRGB(242, 242, 240),
+	grout = Color3.fromRGB(205, 207, 212),
+	black = Color3.fromRGB(28, 28, 32),
+	trim = Color3.fromRGB(225, 225, 228),
+	ceiling = Color3.fromRGB(250, 250, 250),
+	light = Color3.fromRGB(255, 248, 236),
+	cushion = Color3.fromRGB(168, 16, 28),
+	cushionTop = Color3.fromRGB(190, 24, 36),
+	pitMat = Color3.fromRGB(52, 52, 58),
+	red = Color3.fromRGB(205, 22, 38),
+	white = Color3.fromRGB(245, 245, 245),
+	deposit = Color3.fromRGB(70, 225, 120),
+	belt = Color3.fromRGB(26, 26, 30),
+	rail = Color3.fromRGB(190, 192, 198),
+	gold = Color3.fromRGB(255, 200, 40),
 }
 
 local function makePart(props: { [string]: any }): Part
@@ -37,10 +46,19 @@ local function makePart(props: { [string]: any }): Part
 	part.Anchored = true
 	part.TopSurface = Enum.SurfaceType.Smooth
 	part.BottomSurface = Enum.SurfaceType.Smooth
-	part.Material = Enum.Material.SmoothPlastic
+	part.Material = M.SmoothPlastic
 	for key, value in props do
 		(part :: any)[key] = value
 	end
+	return part
+end
+
+-- Decoration only: no collisions, queries or touches (cheaper physics).
+local function makeDecor(props: { [string]: any }): Part
+	local part = makePart(props)
+	part.CanCollide = false
+	part.CanQuery = false
+	part.CanTouch = false
 	return part
 end
 
@@ -53,57 +71,384 @@ local function addSurfaceText(part: BasePart, face: Enum.NormalId, text: string,
 	local label = Instance.new("TextLabel")
 	label.Size = UDim2.fromScale(1, 1)
 	label.BackgroundTransparency = 1
-	label.Font = Enum.Font.FredokaOne
+	label.Font = Enum.Font.GothamBlack
 	label.TextScaled = true
 	label.TextColor3 = color or Color3.new(1, 1, 1)
 	label.Text = text
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0.12, 0)
+	padding.PaddingBottom = UDim.new(0.12, 0)
+	padding.Parent = label
 	label.Parent = gui
 	gui.Parent = part
 end
 
--- Side walls, a ceiling and ceiling lights over a stretch of the world.
-local LIGHT_SPACING = 16
+-- A black sign board with a red strip underneath and white text.
+local function makeSign(parent: Instance, cframe: CFrame, width: number, height: number, text: string, bothSides: boolean)
+	local board = makePart({
+		Name = "Sign",
+		Size = Vector3.new(width, height, 0.3),
+		CFrame = cframe,
+		Color = COLORS.black,
+		Parent = parent,
+	})
+	makeDecor({
+		Name = "SignTrim",
+		Size = Vector3.new(width, 0.2, 0.34),
+		CFrame = cframe * CFrame.new(0, -height / 2 - 0.1, 0),
+		Color = COLORS.red,
+		Material = M.Neon,
+		Parent = parent,
+	})
+	addSurfaceText(board, Enum.NormalId.Front, text)
+	if bothSides then
+		addSurfaceText(board, Enum.NormalId.Back, text)
+	end
+	return board
+end
 
-local function addShell(parent: Instance, startX: number, length: number)
+-- Side walls (white marble "brick" walls with a black baseboard), a ceiling
+-- with light strips, and marble pillars, over a stretch of the world.
+local GROUT_SPACING = 2.5
+
+local function addShell(parent: Instance, startX: number, length: number, pillar: boolean)
 	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
 	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
 	local h = Layout.CEILING_HEIGHT
-	for _, z in { Layout.FLOOR_MIN_Z - 0.5, Layout.FLOOR_MAX_Z + 0.5 } do
+	local centerX = startX + length / 2
+	for _, side in { -1, 1 } do
+		local wallZ = if side < 0 then Layout.FLOOR_MIN_Z - 0.5 else Layout.FLOOR_MAX_Z + 0.5
+		local inner = wallZ - side * 0.5 -- the wall's face toward the hall
 		makePart({
-			Name = "SideWall",
+			Name = "Wall",
 			Size = Vector3.new(length, h, 1),
-			Position = Vector3.new(startX + length / 2, h / 2, z),
-			Color = COLORS.wall,
+			Position = Vector3.new(centerX, h / 2, wallZ),
+			Color = COLORS.marble,
+			Material = M.Marble,
 			Parent = parent,
 		})
+		-- Grout lines make the marble read as long brick tiles.
+		for y = 1.2 + GROUT_SPACING, h - 2, GROUT_SPACING do
+			makeDecor({
+				Name = "Grout",
+				Size = Vector3.new(length, 0.08, 0.05),
+				Position = Vector3.new(centerX, y, inner - side * 0.02),
+				Color = COLORS.grout,
+				Parent = parent,
+			})
+		end
+		makePart({
+			Name = "Baseboard",
+			Size = Vector3.new(length, 1.2, 0.3),
+			Position = Vector3.new(centerX, 0.6, inner - side * 0.15),
+			Color = COLORS.black,
+			Parent = parent,
+		})
+		makeDecor({
+			Name = "Crown",
+			Size = Vector3.new(length, 0.8, 0.5),
+			Position = Vector3.new(centerX, h - 0.4, inner - side * 0.25),
+			Color = COLORS.trim,
+			Material = M.Marble,
+			Parent = parent,
+		})
+		if pillar then
+			local pillarZ = inner - side * 0.75
+			makePart({
+				Name = "Pillar",
+				Size = Vector3.new(2.4, h, 1.5),
+				Position = Vector3.new(startX + 1.2, h / 2, pillarZ),
+				Color = COLORS.marble,
+				Material = M.Marble,
+				Parent = parent,
+			})
+			for _, y in { 0.75, h - 0.75 } do
+				makeDecor({
+					Name = "PillarCap",
+					Size = Vector3.new(2.8, 1.5, 1.9),
+					Position = Vector3.new(startX + 1.2, y, pillarZ),
+					Color = COLORS.black,
+					Parent = parent,
+				})
+			end
+		end
 	end
 	makePart({
 		Name = "Ceiling",
 		Size = Vector3.new(length, 1, floorWidth + 2),
-		Position = Vector3.new(startX + length / 2, h + 0.5, floorCenterZ),
+		Position = Vector3.new(centerX, h + 0.5, floorCenterZ),
 		Color = COLORS.ceiling,
+		Material = M.Plaster,
 		Parent = parent,
 	})
-	for x = startX + LIGHT_SPACING / 2, startX + length, LIGHT_SPACING do
-		local panel = makePart({
-			Name = "CeilingLight",
-			Size = Vector3.new(6, 0.2, 6),
-			Position = Vector3.new(x, h - 0.1, floorCenterZ),
+	for _, z in { floorCenterZ - 12, floorCenterZ + 12 } do
+		makeDecor({
+			Name = "LightStrip",
+			Size = Vector3.new(length - 2, 0.2, 1.2),
+			Position = Vector3.new(centerX, h - 0.1, z),
 			Color = COLORS.light,
-			Material = Enum.Material.Neon,
-			CanCollide = false,
-			CanQuery = false,
-			CanTouch = false,
+			Material = M.Neon,
 			CastShadow = false,
 			Parent = parent,
 		})
-		local light = Instance.new("SurfaceLight")
-		light.Face = Enum.NormalId.Bottom
-		light.Range = 40
-		light.Angle = 120
-		light.Brightness = 1.5
-		light.Color = COLORS.light
-		light.Parent = panel
+	end
+end
+
+-- The red leather cushion around a pit: padded walls with a round bolster
+-- on top and round corner posts.
+local function buildCushion(segment: Layout.Segment, model: Instance)
+	local half = segment.pitHalfWidth
+	local t = Layout.RIM_THICKNESS
+	local h = Layout.RIM_HEIGHT
+	local outerLength = segment.pitLength + t * 2
+	local outerWidth = half * 2 + t * 2
+	local cx = segment.pitCenterX
+
+	makePart({
+		Name = "PitMat",
+		Size = Vector3.new(segment.pitLength, 0.1, half * 2),
+		Position = Vector3.new(cx, 0.05, 0),
+		Color = COLORS.pitMat,
+		Material = M.Fabric,
+		CanCollide = false,
+		Parent = model,
+	})
+
+	-- {size along X, size along Z, center X, center Z, bolster runs along X?}
+	type Side = { sx: number, sz: number, px: number, pz: number, alongX: boolean }
+	local sides: { Side } = {
+		{ sx = outerLength - t, sz = t, px = cx, pz = -(half + t / 2), alongX = true },
+		{ sx = outerLength - t, sz = t, px = cx, pz = half + t / 2, alongX = true },
+		{ sx = t, sz = outerWidth - t, px = segment.pitStartX - t / 2, pz = 0, alongX = false },
+		{ sx = t, sz = outerWidth - t, px = segment.pitEndX + t / 2, pz = 0, alongX = false },
+	}
+	for i, spec in sides do
+		local sx, sz, px, pz, alongX = spec.sx, spec.sz, spec.px, spec.pz, spec.alongX
+		makePart({
+			Name = "Cushion" .. i,
+			Size = Vector3.new(sx, h, sz),
+			Position = Vector3.new(px, h / 2, pz),
+			Color = COLORS.cushion,
+			Material = M.Leather,
+			Parent = model,
+		})
+		local bolsterLength = if alongX then sx else sz
+		makePart({
+			Name = "Bolster" .. i,
+			Shape = Enum.PartType.Cylinder,
+			Size = Vector3.new(bolsterLength, t, t),
+			CFrame = CFrame.new(px, h, pz) * (if alongX then CFrame.identity else CFrame.Angles(0, math.rad(90), 0)),
+			Color = COLORS.cushionTop,
+			Material = M.Leather,
+			Parent = model,
+		})
+	end
+	for _, x in { segment.pitStartX - t / 2, segment.pitEndX + t / 2 } do
+		for _, z in { -(half + t / 2), half + t / 2 } do
+			makePart({
+				Name = "CornerPost",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(h, t * 1.15, t * 1.15),
+				CFrame = CFrame.new(x, h / 2, z) * CFrame.Angles(0, 0, math.rad(90)),
+				Color = COLORS.cushion,
+				Material = M.Leather,
+				Parent = model,
+			})
+			makePart({
+				Name = "CornerCap",
+				Shape = Enum.PartType.Ball,
+				Size = Vector3.one * t * 1.15,
+				Position = Vector3.new(x, h, z),
+				Color = COLORS.cushionTop,
+				Material = M.Leather,
+				Parent = model,
+			})
+		end
+	end
+	-- A padded step on the lobby side makes climbing in easy.
+	makePart({
+		Name = "Step",
+		Size = Vector3.new(1.6, h / 2, 5),
+		Position = Vector3.new(segment.pitStartX - t - 0.8, h / 4, 0),
+		Color = COLORS.cushion,
+		Material = M.Leather,
+		Parent = model,
+	})
+end
+
+local function buildShop(segment: Layout.Segment, model: Instance)
+	local shop = Instance.new("Model")
+	shop.Name = "Shop"
+	local x, z = segment.shopX, Layout.SHOP_Z
+	local counter = makePart({
+		Name = "Counter",
+		Size = Vector3.new(8, 3, 3),
+		Position = Vector3.new(x, 1.5, z),
+		Color = COLORS.black,
+		Parent = shop,
+	})
+	makeDecor({
+		Name = "FrontPanel",
+		Size = Vector3.new(7.4, 2.2, 0.2),
+		Position = Vector3.new(x, 1.5, z - 1.55),
+		Color = COLORS.cushion,
+		Material = M.Leather,
+		Parent = shop,
+	})
+	makePart({
+		Name = "Top",
+		Size = Vector3.new(8.6, 0.35, 3.6),
+		Position = Vector3.new(x, 3.17, z),
+		Color = COLORS.marble,
+		Material = M.Marble,
+		Parent = shop,
+	})
+	for _, dx in { -3.9, 3.9 } do
+		makePart({
+			Name = "Post",
+			Size = Vector3.new(0.35, 6, 0.35),
+			Position = Vector3.new(x + dx, 6.3, z + 1.4),
+			Color = COLORS.black,
+			Material = M.Metal,
+			Parent = shop,
+		})
+	end
+	-- Striped awning, tilted toward the hall.
+	local stripes = 9
+	for i = 1, stripes do
+		local sx = x - 4.5 + (i - 0.5) * (9 / stripes)
+		makePart({
+			Name = "Awning",
+			Size = Vector3.new(9 / stripes, 0.25, 4.8),
+			CFrame = CFrame.new(sx, 9, z - 0.2) * CFrame.Angles(math.rad(-14), 0, 0),
+			Color = if i % 2 == 0 then COLORS.white else COLORS.red,
+			Material = M.Fabric,
+			Parent = shop,
+		})
+	end
+	makeSign(shop, CFrame.new(x, 10.6, z + 0.6), 7, 1.6, "SHOP", true)
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "ShopPrompt"
+	prompt.ActionText = "Open Shop"
+	prompt.ObjectText = "Vacuums & Bags"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 12
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = counter
+	shop.Parent = model
+end
+
+local function buildDeposit(segment: Layout.Segment, level: Balance.LevelInfo, model: Instance)
+	local x, z = segment.depositX, Layout.DEPOSIT_Z
+	local size = Layout.DEPOSIT_SIZE
+	local pad = makePart({
+		Name = "DepositPad",
+		Size = Vector3.new(size + 0.6, 0.3, size + 0.6),
+		Position = Vector3.new(x, 0.15, z),
+		Color = COLORS.black,
+		Material = M.DiamondPlate,
+		Parent = model,
+	})
+	pad:SetAttribute("Level", segment.level)
+	makeDecor({
+		Name = "DepositGlow",
+		Size = Vector3.new(size - 1.4, 0.32, size - 1.4),
+		Position = Vector3.new(x, 0.17, z),
+		Color = COLORS.deposit,
+		Material = M.Neon,
+		Parent = model,
+	})
+	-- Red neon frame
+	for _, spec in {
+		{ Vector3.new(size - 0.6, 0.34, 0.25), Vector3.new(0, 0, (size - 0.6) / 2) },
+		{ Vector3.new(size - 0.6, 0.34, 0.25), Vector3.new(0, 0, -(size - 0.6) / 2) },
+		{ Vector3.new(0.25, 0.34, size - 0.6), Vector3.new((size - 0.6) / 2, 0, 0) },
+		{ Vector3.new(0.25, 0.34, size - 0.6), Vector3.new(-(size - 0.6) / 2, 0, 0) },
+	} do
+		makeDecor({
+			Name = "DepositFrame",
+			Size = spec[1],
+			Position = Vector3.new(x, 0.18, z) + spec[2],
+			Color = COLORS.red,
+			Material = M.Neon,
+			Parent = model,
+		})
+	end
+
+	local billboard = Instance.new("BillboardGui")
+	billboard.Size = UDim2.fromScale(9, 2.6)
+	billboard.StudsOffsetWorldSpace = Vector3.new(0, 5, 0)
+	billboard.MaxDistance = 120
+	billboard.LightInfluence = 0
+	local padText = Instance.new("TextLabel")
+	padText.Size = UDim2.fromScale(1, 1)
+	padText.BackgroundColor3 = COLORS.black
+	padText.BackgroundTransparency = 0.15
+	padText.Font = Enum.Font.GothamBlack
+	padText.TextScaled = true
+	padText.TextColor3 = Color3.new(1, 1, 1)
+	padText.Text = `DEPOSIT  {Balance.formatMultiplier(level.multiplier)}`
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0.25, 0)
+	corner.Parent = padText
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = COLORS.red
+	stroke.Thickness = 3
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = padText
+	local padding = Instance.new("UIPadding")
+	padding.PaddingTop = UDim.new(0.15, 0)
+	padding.PaddingBottom = UDim.new(0.15, 0)
+	padding.Parent = padText
+	padText.Parent = billboard
+	billboard.Parent = pad
+end
+
+local function buildConveyor(segment: Layout.Segment, model: Instance, length: number)
+	for _, lane in { { z = Layout.CONVEYOR_FORWARD_Z, dir = 1 }, { z = Layout.CONVEYOR_BACK_Z, dir = -1 } } do
+		local belt = makePart({
+			Name = if lane.dir > 0 then "ConveyorForward" else "ConveyorBack",
+			Size = Vector3.new(length, 1, Layout.CONVEYOR_WIDTH),
+			Position = Vector3.new(segment.startX + length / 2, 0, lane.z),
+			Color = COLORS.belt,
+			Material = M.Rubber,
+			Parent = model,
+		})
+		-- An anchored part with a velocity carries whatever stands on it.
+		belt.AssemblyLinearVelocity = Vector3.new(Balance.CONVEYOR_SPEED * lane.dir, 0, 0)
+		belt:SetAttribute("ConveyorDirection", lane.dir)
+		for _, side in { -1, 1 } do
+			makePart({
+				Name = "Rail",
+				Size = Vector3.new(length, 0.5, 0.25),
+				Position = Vector3.new(
+					segment.startX + length / 2,
+					0.75,
+					lane.z + side * (Layout.CONVEYOR_WIDTH / 2 - 0.125)
+				),
+				Color = COLORS.rail,
+				Material = M.Metal,
+				CanCollide = false,
+				Parent = model,
+			})
+		end
+		-- White chevrons (">") that show which way the lane moves.
+		for x = segment.startX + 6, segment.endX - 4, 20 do
+			local tip = Vector3.new(x + 0.6 * lane.dir, 0.52, lane.z)
+			for _, side in { -1, 1 } do
+				local arm = Vector3.new(-lane.dir * 0.6, 0, side * 0.6)
+				local center = tip + arm
+				makeDecor({
+					Name = "Arrow",
+					Size = Vector3.new(0.3, 0.05, 1.7),
+					CFrame = CFrame.lookAt(center, center + arm),
+					Color = COLORS.white,
+					Material = M.Neon,
+					Parent = model,
+				})
+			end
+		end
 	end
 end
 
@@ -117,193 +462,47 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
 
 	local length = segment.endX - segment.startX
+	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
+	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
 
-	-- Floor, with a hole cut out for the sunken pit.
-	local half = segment.pitHalfWidth
-	local t = Layout.RIM_THICKNESS
-	local holeStartX = segment.pitStartX - t
-	local holeEndX = segment.pitEndX + t
-	local holeHalfZ = half + t
-	local floorPieces = {
-		-- before and after the pit, full width
-		{ segment.startX, holeStartX, Layout.FLOOR_MIN_Z, Layout.FLOOR_MAX_Z },
-		{ holeEndX, segment.endX, Layout.FLOOR_MIN_Z, Layout.FLOOR_MAX_Z },
-		-- beside the pit
-		{ holeStartX, holeEndX, Layout.FLOOR_MIN_Z, -holeHalfZ },
-		{ holeStartX, holeEndX, holeHalfZ, Layout.FLOOR_MAX_Z },
-	}
-	for _, piece in floorPieces do
-		local x0, x1, z0, z1 = piece[1], piece[2], piece[3], piece[4]
-		makePart({
-			Name = "Floor",
-			Size = Vector3.new(x1 - x0, 1, z1 - z0),
-			Position = Vector3.new((x0 + x1) / 2, -0.5, (z0 + z1) / 2),
-			Color = COLORS.floor,
-			Parent = model,
-		})
-	end
-	-- Lobby tint
 	makePart({
-		Name = "LobbyFloor",
-		Size = Vector3.new(Layout.LOBBY_LENGTH - 2, 0.1, Layout.FLOOR_MAX_Z - Layout.CONVEYOR_FORWARD_Z - 4),
+		Name = "Floor",
+		Size = Vector3.new(length, 1, floorWidth),
+		Position = Vector3.new(segment.startX + length / 2, -0.5, floorCenterZ),
+		Color = COLORS.floorTile,
+		Material = M.CeramicTiles,
+		Parent = model,
+	})
+	-- A deep red rug under the shop and deposit pad.
+	makeDecor({
+		Name = "Rug",
+		Size = Vector3.new(22, 0.06, 10.5),
 		Position = Vector3.new(
-			segment.startX + Layout.LOBBY_LENGTH / 2,
-			0.05,
-			(Layout.FLOOR_MAX_Z + Layout.CONVEYOR_FORWARD_Z + 2) / 2
+			(segment.shopX + segment.depositX) / 2,
+			0.03,
+			(Layout.SHOP_Z + Layout.DEPOSIT_Z) / 2
 		),
-		Color = COLORS.lobby,
-		CanCollide = false,
+		Color = COLORS.rug,
+		Material = M.Carpet,
 		Parent = model,
 	})
 
-	-- Pit: sunk PIT_DEPTH into the floor, with walls that stick up a little
-	-- (RIM_HEIGHT) above the floor. Low enough to walk or jump over.
-	local innerZ = half * 2
-	local depth = Layout.PIT_DEPTH
-	local h = Layout.RIM_HEIGHT
-	makePart({
-		Name = "PitFloor",
-		Size = Vector3.new(segment.pitLength + t * 2, 1, innerZ + t * 2),
-		Position = Vector3.new(segment.pitCenterX, -depth - 0.5, 0),
-		Color = COLORS.pitFloor,
-		Parent = model,
-	})
-	local wallHeight = depth + h
-	local wallY = (h - depth) / 2
-	local rimSpecs = {
-		{ Vector3.new(segment.pitLength + t * 2, wallHeight, t), Vector3.new(segment.pitCenterX, wallY, -(half + t / 2)) },
-		{ Vector3.new(segment.pitLength + t * 2, wallHeight, t), Vector3.new(segment.pitCenterX, wallY, half + t / 2) },
-		{ Vector3.new(t, wallHeight, innerZ), Vector3.new(segment.pitStartX - t / 2, wallY, 0) },
-		{ Vector3.new(t, wallHeight, innerZ), Vector3.new(segment.pitEndX + t / 2, wallY, 0) },
-	}
-	for i, spec in rimSpecs do
-		makePart({
-			Name = "Rim" .. i,
-			Size = spec[1],
-			Position = spec[2],
-			Color = COLORS.rim,
-			Parent = model,
-		})
-	end
+	buildCushion(segment, model)
+	buildShop(segment, model)
+	buildDeposit(segment, level, model)
 
-	-- Shop stand
-	local shop = Instance.new("Model")
-	shop.Name = "Shop"
-	local counter = makePart({
-		Name = "Counter",
-		Size = Vector3.new(8, 3, 3),
-		Position = Vector3.new(segment.shopX, 1.5, Layout.SHOP_Z),
-		Color = COLORS.shop,
-		Parent = shop,
-	})
-	for _, x in { -3.5, 3.5 } do
-		makePart({
-			Name = "Post",
-			Size = Vector3.new(0.6, 6, 0.6),
-			Position = Vector3.new(segment.shopX + x, 6, Layout.SHOP_Z + 1),
-			Color = COLORS.rim,
-			Parent = shop,
-		})
-	end
-	makePart({
-		Name = "Roof",
-		Size = Vector3.new(9, 0.6, 5),
-		Position = Vector3.new(segment.shopX, 9.3, Layout.SHOP_Z),
-		Color = COLORS.shopRoof,
-		Parent = shop,
-	})
-	local sign = makePart({
-		Name = "Sign",
-		Size = Vector3.new(8, 2, 0.4),
-		Position = Vector3.new(segment.shopX, 8, Layout.SHOP_Z - 2.3),
-		Color = COLORS.shopRoof,
-		Parent = shop,
-	})
-	addSurfaceText(sign, Enum.NormalId.Front, "SHOP")
-	addSurfaceText(sign, Enum.NormalId.Back, "SHOP")
-	local prompt = Instance.new("ProximityPrompt")
-	prompt.Name = "ShopPrompt"
-	prompt.ActionText = "Open Shop"
-	prompt.ObjectText = "Vacuums & Bags"
-	prompt.HoldDuration = 0
-	prompt.MaxActivationDistance = 12
-	prompt.RequiresLineOfSight = false
-	prompt.Parent = counter
-	shop.Parent = model
+	-- Level sign hanging high over the lobby, readable from both directions.
+	makeSign(
+		model,
+		CFrame.new(segment.startX + 1.5, 26, -1) * CFrame.Angles(0, math.rad(90), 0),
+		14,
+		3.5,
+		`LEVEL {segment.level}`,
+		true
+	)
 
-	-- Deposit pad
-	local pad = makePart({
-		Name = "DepositPad",
-		Size = Vector3.new(Layout.DEPOSIT_SIZE, 0.4, Layout.DEPOSIT_SIZE),
-		Position = Vector3.new(segment.depositX, 0.2, Layout.DEPOSIT_Z),
-		Color = COLORS.deposit,
-		Material = Enum.Material.Neon,
-		Parent = model,
-	})
-	pad:SetAttribute("Level", segment.level)
-	local billboard = Instance.new("BillboardGui")
-	billboard.Size = UDim2.fromScale(10, 3)
-	billboard.StudsOffsetWorldSpace = Vector3.new(0, 5, 0)
-	billboard.MaxDistance = 150
-	billboard.LightInfluence = 0
-	local padText = Instance.new("TextLabel")
-	padText.Size = UDim2.fromScale(1, 1)
-	padText.BackgroundTransparency = 1
-	padText.Font = Enum.Font.FredokaOne
-	padText.TextScaled = true
-	padText.TextColor3 = Color3.new(1, 1, 1)
-	padText.TextStrokeTransparency = 0.3
-	padText.Text = `DEPOSIT  {Balance.formatMultiplier(level.multiplier)}`
-	padText.Parent = billboard
-	billboard.Parent = pad
-
-	-- Level sign above the lobby
-	local levelSign = makePart({
-		Name = "LevelSign",
-		Size = Vector3.new(0.4, 4, 14),
-		-- High up, so it doesn't cover the ball counter on the glass wall.
-		Position = Vector3.new(segment.startX + 1, 26, -1),
-		Color = Color3.fromRGB(70, 90, 140),
-		Parent = model,
-	})
-	addSurfaceText(levelSign, Enum.NormalId.Right, `LEVEL {segment.level}`)
-	addSurfaceText(levelSign, Enum.NormalId.Left, `LEVEL {segment.level}`)
-
-	-- Side walls and ceiling: the whole world is one long indoor hall.
-	addShell(model, segment.startX, length)
-
-	-- Conveyor belt chunk (two lanes). An anchored part with a velocity
-	-- carries whatever stands on it.
-	for _, lane in { { z = Layout.CONVEYOR_FORWARD_Z, dir = 1 }, { z = Layout.CONVEYOR_BACK_Z, dir = -1 } } do
-		local belt = makePart({
-			Name = if lane.dir > 0 then "ConveyorForward" else "ConveyorBack",
-			Size = Vector3.new(length, 1, Layout.CONVEYOR_WIDTH),
-			Position = Vector3.new(segment.startX + length / 2, 0, lane.z),
-			Color = COLORS.belt,
-			Parent = model,
-		})
-		belt.AssemblyLinearVelocity = Vector3.new(Balance.CONVEYOR_SPEED * lane.dir, 0, 0)
-		belt:SetAttribute("ConveyorDirection", lane.dir)
-		-- Yellow chevrons (">") that show which way the lane moves.
-		for x = segment.startX + 4, segment.endX - 4, 10 do
-			local tip = Vector3.new(x + 0.7 * lane.dir, 0.55, lane.z)
-			for _, side in { -1, 1 } do
-				local arm = Vector3.new(-lane.dir * 0.707, 0, side * 0.707)
-				local center = tip + arm
-				makePart({
-					Name = "Arrow",
-					Size = Vector3.new(0.4, 0.1, 2),
-					CFrame = CFrame.lookAt(center, center + arm),
-					Color = COLORS.beltArrow,
-					Material = Enum.Material.Neon,
-					CanCollide = false,
-					CanQuery = false,
-					CanTouch = false,
-					Parent = model,
-				})
-			end
-		end
-	end
+	addShell(model, segment.startX, length, true)
+	buildConveyor(segment, model, length)
 
 	model.Parent = parent
 end
@@ -320,43 +519,72 @@ local function buildFinale(parent: Instance)
 		Name = "Floor",
 		Size = Vector3.new(length, 1, floorWidth),
 		Position = Vector3.new(startX + length / 2, -0.5, floorCenterZ),
-		Color = COLORS.lobby,
+		Color = COLORS.floorTile,
+		Material = M.CeramicTiles,
 		Parent = model,
 	})
 	makePart({
 		Name = "TrophyBase",
-		Shape = Enum.PartType.Cylinder,
-		Size = Vector3.new(3, 6, 6),
-		CFrame = CFrame.new(startX + length / 2, 1.5, -2) * CFrame.Angles(0, 0, math.rad(90)),
-		Color = COLORS.rim,
+		Size = Vector3.new(5, 3, 5),
+		Position = Vector3.new(startX + length / 2, 1.5, -2),
+		Color = COLORS.black,
+		Material = M.Marble,
 		Parent = model,
 	})
 	makePart({
 		Name = "Trophy",
 		Shape = Enum.PartType.Ball,
-		Size = Vector3.new(5, 5, 5),
-		Position = Vector3.new(startX + length / 2, 5.5, -2),
-		Color = COLORS.trophy,
-		Material = Enum.Material.Neon,
+		Size = Vector3.new(4, 4, 4),
+		Position = Vector3.new(startX + length / 2, 5, -2),
+		Color = COLORS.gold,
+		Material = M.Foil,
 		Parent = model,
 	})
-	local sign = makePart({
-		Name = "Sign",
-		Size = Vector3.new(0.4, 5, 24),
-		Position = Vector3.new(startX + length - 1, 10, -2),
-		Color = Color3.fromRGB(70, 90, 140),
-		Parent = model,
-	})
-	addSurfaceText(sign, Enum.NormalId.Left, "YOU CLEARED EVERY PIT!")
-	addShell(model, startX, length)
+	makeSign(
+		model,
+		CFrame.new(startX + length - 1.5, 10, -2) * CFrame.Angles(0, math.rad(90), 0),
+		22,
+		4,
+		"YOU CLEARED EVERY PIT!",
+		true
+	)
+	addShell(model, startX, length, true)
 	makePart({
 		Name = "EndWall",
 		Size = Vector3.new(1, Layout.CEILING_HEIGHT, floorWidth + 2),
 		Position = Vector3.new(startX + length + 0.5, Layout.CEILING_HEIGHT / 2, floorCenterZ),
-		Color = COLORS.wall,
+		Color = COLORS.marble,
+		Material = M.Marble,
 		Parent = model,
 	})
 	model.Parent = parent
+end
+
+local function setupLighting()
+	-- Indoors: the ceiling blocks the sun, so the hall is lit by ambient
+	-- light, the glowing light strips and a little bloom.
+	Lighting.ClockTime = 14
+	Lighting.Brightness = 1
+	Lighting.Ambient = Color3.fromRGB(170, 166, 160)
+	Lighting.OutdoorAmbient = Color3.fromRGB(170, 166, 160)
+	Lighting.EnvironmentDiffuseScale = 0.5
+	Lighting.EnvironmentSpecularScale = 1
+	if not Lighting:FindFirstChild("BallPitColor") then
+		local color = Instance.new("ColorCorrectionEffect")
+		color.Name = "BallPitColor"
+		color.Brightness = 0.03
+		color.Contrast = 0.08
+		color.Saturation = 0.12
+		color.Parent = Lighting
+	end
+	if not Lighting:FindFirstChild("BallPitBloom") then
+		local bloom = Instance.new("BloomEffect")
+		bloom.Name = "BallPitBloom"
+		bloom.Intensity = 0.4
+		bloom.Size = 24
+		bloom.Threshold = 1.6
+		bloom.Parent = Lighting
+	end
 end
 
 function WorldBuilder.build(): Folder
@@ -367,13 +595,7 @@ function WorldBuilder.build(): Folder
 			existing:Destroy()
 		end
 	end
-
-	-- Indoors: the ceiling blocks the sun, so light comes from ambient light
-	-- and the ceiling panels.
-	Lighting.ClockTime = 14
-	Lighting.Brightness = 1
-	Lighting.Ambient = Color3.fromRGB(150, 150, 160)
-	Lighting.OutdoorAmbient = Color3.fromRGB(150, 150, 160)
+	setupLighting()
 
 	local world = Instance.new("Folder")
 	world.Name = "World"
@@ -390,7 +612,8 @@ function WorldBuilder.build(): Folder
 		Name = "StartWall",
 		Size = Vector3.new(1, Layout.CEILING_HEIGHT, floorWidth + 2),
 		Position = Vector3.new(Layout.WORLD_START_X - 0.5, Layout.CEILING_HEIGHT / 2, floorCenterZ),
-		Color = COLORS.wall,
+		Color = COLORS.marble,
+		Material = M.Marble,
 		Parent = world,
 	})
 
@@ -400,12 +623,11 @@ function WorldBuilder.build(): Folder
 	spawn.Anchored = true
 	spawn.Neutral = true
 	spawn.Duration = 0
-	spawn.Size = Vector3.new(6, 0.4, 6)
+	spawn.Size = Vector3.new(5, 0.2, 5)
+	spawn.Transparency = 1
+	spawn.CanCollide = false
 	-- Face down the line (+X), toward the pit.
-	spawn.CFrame = CFrame.new(first.startX + 5, 0.2, 2) * CFrame.Angles(0, -math.pi / 2, 0)
-	spawn.Color = COLORS.lobby
-	spawn.Material = Enum.Material.SmoothPlastic
-	spawn.TopSurface = Enum.SurfaceType.Smooth
+	spawn.CFrame = CFrame.new(first.startX + 5, 0.1, 2) * CFrame.Angles(0, -math.pi / 2, 0)
 	spawn.Parent = world
 
 	world.Parent = workspace

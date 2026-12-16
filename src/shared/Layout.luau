@@ -22,9 +22,9 @@ local Layout = {}
 -- Cross-section (Z axis). The playable floor spans FLOOR_MIN_Z..FLOOR_MAX_Z.
 Layout.FLOOR_MIN_Z = -30
 Layout.FLOOR_MAX_Z = 20
-Layout.PIT_DEPTH = 2.5 -- the pit is sunk this far into the floor
-Layout.RIM_HEIGHT = 0.6 -- how far the pit walls stick up above the floor
-Layout.RIM_THICKNESS = 0.6
+Layout.PIT_DEPTH = 0 -- pits sit on the floor (raised cushion walls, not a hole)
+Layout.RIM_HEIGHT = 2.2 -- height of the red cushion walls (plus a rounded top)
+Layout.RIM_THICKNESS = 1.4
 Layout.PIPE_HEIGHT = 8
 Layout.PIPE_RADIUS = 1
 Layout.SHOP_Z = 13

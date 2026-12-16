@@ -17,7 +17,7 @@ local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local ClientState = require(script.Parent.ClientState)
 
 local WALL_COLOR = Color3.fromRGB(255, 40, 60)
-local PIPE_COLOR = Color3.fromRGB(110, 200, 210)
+local PIPE_COLOR = Color3.fromRGB(205, 210, 218) -- polished chrome
 
 local WorldView = {}
 
@@ -132,14 +132,24 @@ local function buildPipes(level: number, animate: boolean)
 				Material = Enum.Material.Metal,
 				Parent = model,
 			}))
-			-- Dark mouth ring
+			-- Red mouth ring, matching the cushions
 			table.insert(parts, makePart({
 				Name = "Mouth",
 				Shape = Enum.PartType.Cylinder,
 				Size = Vector3.new(0.6, radius * 2.3, radius * 2.3),
 				CFrame = CFrame.new(x, top, mouthZ) * CFrame.Angles(0, math.rad(90), 0),
-				Color = Color3.fromRGB(40, 50, 60),
-				Material = Enum.Material.Metal,
+				Color = Color3.fromRGB(200, 20, 34),
+				Material = Enum.Material.SmoothPlastic,
+				Parent = model,
+			}))
+			-- Black foot where the pipe meets the tiles
+			table.insert(parts, makePart({
+				Name = "Foot",
+				Shape = Enum.PartType.Cylinder,
+				Size = Vector3.new(0.5, radius * 2.6, radius * 2.6),
+				CFrame = CFrame.new(x, 0.25, z) * CFrame.Angles(0, 0, math.rad(90)),
+				Color = Color3.fromRGB(22, 22, 26),
+				Material = Enum.Material.SmoothPlastic,
 				Parent = model,
 			}))
 		end

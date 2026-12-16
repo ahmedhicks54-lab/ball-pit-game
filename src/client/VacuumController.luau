@@ -11,6 +11,7 @@ local RunService = game:GetService("RunService")
 
 local Balance = require(ReplicatedStorage.Shared.Balance)
 local Sounds = require(ReplicatedStorage.Shared.Sounds)
+local Layout = require(ReplicatedStorage.Shared.Layout)
 local ClientState = require(script.Parent.ClientState)
 local BallManager = require(script.Parent.BallManager)
 
@@ -26,6 +27,10 @@ local VacuumController = {}
 
 local bagFullEvent = Instance.new("BindableEvent")
 VacuumController.BagFull = bagFullEvent.Event -- the HUD shows a hint
+local suckedEvent = Instance.new("BindableEvent")
+-- (from: Vector3, color: Color3) for each swallowed ball; VacuumVisuals
+-- shows it flying into the glass chamber and filling the bag.
+VacuumController.Sucked = suckedEvent.Event
 
 local player = Players.LocalPlayer
 local active = false
@@ -141,13 +146,23 @@ end
 -- otherwise a point in front of your chest.
 local function nozzleTip(character: Model, root: BasePart): Vector3
 	local tool = character:FindFirstChild("Vacuum")
-	local handle = tool and tool:FindFirstChild("Handle") :: BasePart?
-	local nozzle = tool and tool:FindFirstChild("Nozzle") :: BasePart?
-	if handle and nozzle then
-		return nozzle.Position + handle.CFrame.LookVector * (nozzle.Size.X / 2)
+	local handle = tool and tool:FindFirstChild("Handle")
+	local tip = handle and handle:FindFirstChild("NozzleTip")
+	if tip and tip:IsA("Attachment") then
+		return tip.WorldPosition
 	end
 	local look = root.CFrame.LookVector
 	return root.Position + Vector3.new(look.X, 0, look.Z).Unit * 2.5
+end
+
+-- Balls in the bag right now as far as this client knows, including ones
+-- swallowed in the last moment that haven't been sent yet.
+function VacuumController.bagEstimate(): number
+	return ClientState.predictedBag() + queuedCount()
+end
+
+function VacuumController.isActive(): boolean
+	return active
 end
 
 local function step(dt: number)
@@ -201,6 +216,7 @@ local function step(dt: number)
 			if tokens >= 1 and bag < state.bagCapacity then
 				tokens -= 1
 				bag += 1
+				suckedEvent:Fire(part.Position, part.Color)
 				BallManager.consume(part)
 				queue(candidate.info.level, candidate.info.id)
 				Sounds.play("BallPop", 0.9 + math.random() * 0.3)
@@ -214,8 +230,17 @@ local function step(dt: number)
 			BallManager.release(part)
 			-- Steer straight at the nozzle, easing off as it gets close so
 			-- it never overshoots and gets flung away.
+			-- Balls low in the pit aim a little higher first so they clear
+			-- the cushion wall instead of bumping into it.
+			local target = nozzle
+			local position = part.Position
+			if position.Y < Layout.RIM_HEIGHT + 0.6 then
+				local flat = Vector3.new(nozzle.X - position.X, 0, nozzle.Z - position.Z).Magnitude
+				target += Vector3.new(0, math.clamp(flat * 0.35, 0, 2.5), 0)
+			end
+			local offset = target - position
 			local speed = math.min(vacuum.pullSpeed, distance * 6)
-			part.AssemblyLinearVelocity = (nozzle - part.Position) / distance * speed
+			part.AssemblyLinearVelocity = offset.Unit * speed
 		end
 	end
 end

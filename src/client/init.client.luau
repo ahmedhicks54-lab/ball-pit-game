@@ -9,11 +9,13 @@ local BallManager = require(script.BallManager)
 local WorldView = require(script.WorldView)
 local VacuumController = require(script.VacuumController)
 local Hud = require(script.Hud)
+local VacuumVisuals = require(script.VacuumVisuals)
 
 ClientState.start()
 BallManager.start()
 WorldView.start()
 VacuumController.start()
+VacuumVisuals.start()
 Hud.start()
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
