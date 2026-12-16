@@ -14,16 +14,15 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local Sounds = require(ReplicatedStorage.Shared.Sounds)
 local ClientState = require(script.Parent.ClientState)
 local VacuumController = require(script.Parent.VacuumController)
+local ShopGui = require(script.Parent.ShopGui)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local Notify = Remotes:WaitForChild("Notify") :: RemoteEvent
-local Buy = Remotes:WaitForChild("Buy") :: RemoteFunction
 
 local FONT = Enum.Font.FredokaOne
 local WHITE = Color3.new(1, 1, 1)
 local PANEL = Color3.fromRGB(35, 40, 55)
 local GREEN = Color3.fromRGB(80, 200, 120)
-local GREY = Color3.fromRGB(90, 95, 110)
 local GOLD = Color3.fromRGB(255, 210, 70)
 local ORANGE = Color3.fromRGB(255, 150, 60)
 
@@ -143,199 +142,12 @@ Hud.toast = toast
 
 -- Shop ---------------------------------------------------------------------
 
-local shop = Instance.new("Frame")
-shop.Name = "Shop"
-shop.AnchorPoint = Vector2.new(0.5, 0.5)
-shop.Position = UDim2.fromScale(0.5, 0.5)
-shop.Size = UDim2.fromScale(0.7, 0.72)
-shop.BackgroundColor3 = PANEL
-shop.Visible = false
-corner(shop, 16)
-local sizeLimit = Instance.new("UISizeConstraint")
-sizeLimit.MaxSize = Vector2.new(820, 560)
-sizeLimit.MinSize = Vector2.new(320, 300)
-sizeLimit.Parent = shop
-shop.Parent = gui
-
-label({
-	Position = UDim2.fromOffset(20, 10),
-	Size = UDim2.new(0.5, 0, 0, 40),
-	TextXAlignment = Enum.TextXAlignment.Left,
-	Text = "Shop",
-	Parent = shop,
-})
-local shopCoins = label({
-	AnchorPoint = Vector2.new(1, 0),
-	Position = UDim2.new(1, -70, 0, 16),
-	Size = UDim2.new(0.4, 0, 0, 30),
-	TextXAlignment = Enum.TextXAlignment.Right,
-	TextColor3 = GOLD,
-	Text = "",
-	Parent = shop,
-})
-local closeButton = Instance.new("TextButton")
-closeButton.AnchorPoint = Vector2.new(1, 0)
-closeButton.Position = UDim2.new(1, -12, 0, 12)
-closeButton.Size = UDim2.fromOffset(40, 40)
-closeButton.BackgroundColor3 = Color3.fromRGB(230, 80, 80)
-closeButton.Font = FONT
-closeButton.Text = "X"
-closeButton.TextScaled = true
-closeButton.TextColor3 = WHITE
-corner(closeButton, 10)
-closeButton.Parent = shop
-
-local function makeColumn(title: string, xScale: number): ScrollingFrame
-	label({
-		Position = UDim2.new(xScale, 20, 0, 60),
-		Size = UDim2.new(0.5, -30, 0, 28),
-		TextXAlignment = Enum.TextXAlignment.Left,
-		Text = title,
-		Parent = shop,
-	})
-	local list = Instance.new("ScrollingFrame")
-	list.Position = UDim2.new(xScale, 14, 0, 94)
-	list.Size = UDim2.new(0.5, -24, 1, -108)
-	list.BackgroundTransparency = 1
-	list.BorderSizePixel = 0
-	list.ScrollBarThickness = 6
-	list.AutomaticCanvasSize = Enum.AutomaticSize.Y
-	list.CanvasSize = UDim2.new()
-	local layout = Instance.new("UIListLayout")
-	layout.Padding = UDim.new(0, 6)
-	layout.SortOrder = Enum.SortOrder.LayoutOrder
-	layout.Parent = list
-	list.Parent = shop
-	return list
-end
-
-local vacuumList = makeColumn("Vacuums", 0)
-local bagList = makeColumn("Bags", 0.5)
-
-type ShopItem = { tier: number, name: string, price: number, detail: string }
-
-local function vacuumItems(): { ShopItem }
-	local items = {}
-	for _, v in Balance.Vacuums do
-		table.insert(items, {
-			tier = v.tier,
-			name = v.name,
-			price = v.price,
-			detail = `{v.suckRate} balls/s · {v.range} stud reach`,
-		})
-	end
-	return items
-end
-
-local function bagItems(): { ShopItem }
-	local items = {}
-	for _, b in Balance.Bags do
-		table.insert(items, {
-			tier = b.tier,
-			name = b.name,
-			price = b.price,
-			detail = `Holds {b.capacity} balls`,
-		})
-	end
-	return items
-end
-
-local buying = false
-local SHOP_LOOKAHEAD = 4
-
-local function fillColumn(list: ScrollingFrame, track: string, items: { ShopItem }, ownedTier: number, coins: number)
-	for _, child in list:GetChildren() do
-		if child:IsA("Frame") then
-			child:Destroy()
-		end
-	end
-	-- Show the item you own and the next few, not all 100+ tiers.
-	for _, item in items do
-		if item.tier < ownedTier or item.tier > ownedTier + SHOP_LOOKAHEAD then
-			continue
-		end
-		local row = Instance.new("Frame")
-		row.LayoutOrder = item.tier
-		row.Size = UDim2.new(1, -10, 0, 58)
-		row.BackgroundColor3 = Color3.fromRGB(50, 56, 75)
-		corner(row, 10)
-		label({
-			Position = UDim2.fromOffset(10, 4),
-			Size = UDim2.new(0.6, -10, 0, 26),
-			TextXAlignment = Enum.TextXAlignment.Left,
-			Text = item.name,
-			Parent = row,
-		})
-		label({
-			Position = UDim2.fromOffset(10, 32),
-			Size = UDim2.new(0.6, -10, 0, 18),
-			TextXAlignment = Enum.TextXAlignment.Left,
-			TextColor3 = Color3.fromRGB(190, 200, 220),
-			Text = item.detail,
-			Parent = row,
-		})
-		local button = Instance.new("TextButton")
-		button.AnchorPoint = Vector2.new(1, 0.5)
-		button.Position = UDim2.new(1, -8, 0.5, 0)
-		button.Size = UDim2.new(0.38, 0, 0, 40)
-		button.Font = FONT
-		button.TextScaled = true
-		button.TextColor3 = WHITE
-		corner(button, 8)
-		if item.tier <= ownedTier then
-			button.Text = if item.tier == ownedTier then "Equipped" else "Owned"
-			button.BackgroundColor3 = GREY
-			button.AutoButtonColor = false
-		elseif item.tier == ownedTier + 1 then
-			local affordable = coins >= item.price
-			button.Text = `Buy {formatNumber(item.price)}`
-			button.BackgroundColor3 = if affordable then GREEN else ORANGE
-			button.Activated:Connect(function()
-				if buying then
-					return
-				end
-				Sounds.play("UIClick")
-				buying = true
-				local ok, message = Buy:InvokeServer(track, item.tier)
-				buying = false
-				if ok then
-					Sounds.play("Purchase")
-					toast(message, GREEN)
-				else
-					toast(message, ORANGE)
-				end
-			end)
-		else
-			button.Text = formatNumber(item.price)
-			button.BackgroundColor3 = GREY
-			button.AutoButtonColor = false
-			button.TextTransparency = 0.4
-		end
-		button.Parent = row
-		row.Parent = list
-	end
-end
-
-local function refreshShop()
-	local state = ClientState.state
-	if not state or not shop.Visible then
-		return
-	end
-	shopCoins.Text = `{formatNumber(state.coins)} coins`
-	fillColumn(vacuumList, "Vacuum", vacuumItems(), state.vacuumTier, state.coins)
-	fillColumn(bagList, "Bag", bagItems(), state.bagTier, state.coins)
-end
-
+local shop = ShopGui.new(gui, toast)
 local function setShopOpen(open: boolean)
-	shop.Visible = open
-	refreshShop()
+	shop.setOpen(open)
 end
 Hud.setShopOpen = setShopOpen
-
-closeButton.Activated:Connect(function()
-	Sounds.play("UIClick")
-	setShopOpen(false)
-end)
+local refreshShop = shop.refresh
 
 -- State --------------------------------------------------------------------
 
@@ -393,7 +205,7 @@ function Hud.start()
 	task.spawn(function()
 		while true do
 			task.wait(0.5)
-			if shop.Visible then
+			if shop.isOpen() then
 				local character = player.Character
 				local root = character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 				if root then
