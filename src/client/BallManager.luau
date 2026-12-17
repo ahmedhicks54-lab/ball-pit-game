@@ -90,25 +90,8 @@ end
 
 -- A tidy grid inside the pit, layer by layer, with a little jitter so it
 -- looks natural. Starting from a grid avoids balls exploding apart.
-local function gcd(a: number, b: number): number
-	while b ~= 0 do
-		a, b = b, a % b
-	end
-	return a
-end
-
--- A step through the cells of a layer that visits them all in a scattered
--- order (any step that shares no factor with the cell count works).
-local function scatterStep(perLayer: number): number
-	local step = math.floor(perLayer * 0.618) + 1
-	while gcd(step, perLayer) ~= 1 do
-		step += 1
-	end
-	return step
-end
-
 -- Full layers are laid in neat rows. The last, partly filled layer is
--- spread evenly over the whole pit instead of a slab in one corner.
+-- scattered at random over the whole pit instead of a slab in one corner.
 local function gridPosition(segment: Layout.Segment, index: number, total: number): Vector3
 	local d = Balance.BALL_DIAMETER
 	local nx = math.max(1, math.floor(segment.pitLength / d))
@@ -117,12 +100,18 @@ local function gridPosition(segment: Layout.Segment, index: number, total: numbe
 	local layer = index // perLayer
 	local inLayer = index % perLayer
 	local fullLayers = total // perLayer
-	local lift = 0
 	if layer >= fullLayers then
-		inLayer = (inLayer * scatterStep(perLayer)) % perLayer
-		-- Loose balls on top sink a little between the ones below.
-		lift = -d * 0.18
+		-- Loose balls on top: anywhere in the pit, resting at random depths
+		-- in the dips between the balls below, some piled a little higher.
+		local width = segment.pitHalfWidth * 2 - d
+		local baseY = -Layout.PIT_DEPTH + d / 2 + 0.05 + fullLayers * d
+		return Vector3.new(
+			segment.pitStartX + d / 2 + math.random() * (segment.pitLength - d),
+			baseY - d * 0.25 + math.random() * d * (if math.random() < 0.15 then 0.9 else 0.3),
+			-segment.pitHalfWidth + d / 2 + math.random() * width
+		)
 	end
+	local lift = 0
 	local ix = inLayer % nx
 	local iz = inLayer // nx
 	local jitter = d * 0.08

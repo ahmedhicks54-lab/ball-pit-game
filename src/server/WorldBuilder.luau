@@ -15,7 +15,6 @@ local Lighting = game:GetService("Lighting")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Balance = require(ReplicatedStorage.Shared.Balance)
-local Decorations = require(script.Parent.Decorations)
 local Layout = require(ReplicatedStorage.Shared.Layout)
 
 local WorldBuilder = {}
@@ -506,9 +505,6 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	buildCushion(segment, model)
 	buildShop(segment, model)
 	buildDeposit(segment, level, model)
-	-- Props go straight in the world (not the always-streamed segment), so
-	-- far-away rooms' props can stream out on low-end devices.
-	Decorations.build(segment, parent)
 
 	-- Level sign hanging high over the lobby, readable from both directions.
 	makeSign(

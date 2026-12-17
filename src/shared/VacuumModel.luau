@@ -300,6 +300,44 @@ function VacuumModel.build(tier: number, gold: boolean?): Tool
 		sparkles.Parent = sparkleAttachment
 	end
 
+	if gold then
+		-- Heavenly Vacuum: feathered angel wings off the back of the body
+		-- and a glowing halo floating above the carry handle.
+		local feather = rgb(255, 252, 240)
+		for _, side in { -1, 1 } do
+			for i = 1, 5 do
+				local length = 1.5 - (i - 1) * 0.18
+				local wing = block(
+					handle, tool, "Feather",
+					Vector3.new(0.05, 0.32, length),
+					CFrame.new(side * 0.55, 0.35, 0.45)
+						* CFrame.Angles(0, side * math.rad(28), 0)
+						* CFrame.Angles(math.rad(-58 + i * 16), 0, 0)
+						* CFrame.new(side * 0.02 * i, 0, length / 2),
+					feather, M.SmoothPlastic
+				)
+				wing.Reflectance = 0.1
+			end
+			block(handle, tool, "WingTrim", Vector3.new(0.07, 0.12, 1.55),
+				CFrame.new(side * 0.56, 0.5, 0.45) * CFrame.Angles(0, side * math.rad(28), 0) * CFrame.Angles(math.rad(-42), 0, 0) * CFrame.new(0, 0, 0.78),
+				GOLD_ACCENT, M.Neon)
+		end
+		local crown = Instance.new("Part")
+		crown.Name = "HeavenlyHalo"
+		crown.Shape = Enum.PartType.Cylinder
+		crown.Size = Vector3.new(0.06, 1.1, 1.1)
+		crown.CFrame = handle.CFrame * CFrame.new(0, 1.55, 0.15) * CFrame.Angles(0, 0, math.rad(90))
+		crown.Color = rgb(255, 236, 120)
+		crown.Material = M.Neon
+		finish(crown, handle, tool)
+		local glow = Instance.new("PointLight")
+		glow.Color = rgb(255, 230, 150)
+		glow.Range = 8
+		glow.Brightness = 1.5
+		glow.Shadows = false
+		glow.Parent = crown
+	end
+
 	-- Where balls are swallowed, and where they swirl inside the glass.
 	local tip = Instance.new("Attachment")
 	tip.Name = "NozzleTip"

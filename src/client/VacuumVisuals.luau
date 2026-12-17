@@ -303,6 +303,30 @@ local function buildBag(character: Model)
 	intake.Shape = Enum.PartType.Cylinder
 	weldTo(glass, intake, CFrame.new(size.X * 0.22, size.Y / 2 + 0.3, 0) * CFrame.Angles(0, 0, math.rad(90)))
 
+	if gold then
+		-- Infinite Bag: a glowing infinity sign on the back and sparkles.
+		for _, side in { -1, 1 } do
+			for i = 0, 9 do
+				local a = i / 10 * math.pi * 2
+				local dot = makeBagPart(model, "Infinity", Vector3.one * 0.13 * scale, Color3.fromRGB(255, 240, 150), Enum.Material.Neon)
+				dot.Shape = Enum.PartType.Ball
+				weldTo(glass, dot, CFrame.new(side * size.X * 0.2 + math.cos(a) * size.X * 0.17, math.sin(a) * size.X * 0.13, size.Z / 2 + 0.05))
+			end
+		end
+		local sparkleAt = Instance.new("Attachment")
+		sparkleAt.Parent = glass
+		local sparkles = Instance.new("ParticleEmitter")
+		sparkles.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+		sparkles.Color = ColorSequence.new(Color3.fromRGB(255, 225, 120))
+		sparkles.LightEmission = 1
+		sparkles.Size = NumberSequence.new(0.2, 0)
+		sparkles.Lifetime = NumberRange.new(0.5, 0.9)
+		sparkles.Rate = 8
+		sparkles.Speed = NumberRange.new(0.4, 1)
+		sparkles.SpreadAngle = Vector2.new(180, 180)
+		sparkles.Parent = sparkleAt
+	end
+
 	-- Shoulder straps on the front of the torso.
 	for _, side in { -1, 1 } do
 		local strap = makeBagPart(model, "Strap", Vector3.new(0.22, torso.Size.Y * 0.95, 0.06), black, Enum.Material.Fabric)
