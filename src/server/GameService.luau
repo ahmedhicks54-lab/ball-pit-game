@@ -351,6 +351,8 @@ local function onBuy(player: Player, track: any, tier: any): (boolean, string)
 		data.bagTier = tier
 	end
 	sendPlayerState(session)
+	-- Upgrades are the most painful thing to lose, so save them straight away.
+	task.spawn(PlayerData.save, session.profile, false)
 	return true, `Bought {item.name}!`
 end
 

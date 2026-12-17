@@ -48,6 +48,9 @@ export type Profile = {
 local PlayerData = {}
 
 local profiles: { [Player]: Profile } = {}
+-- Saves that are still running. When the last player leaves, Roblox shuts the
+-- server down right away; BindToClose waits for these so the leave-save lands.
+local inFlight = 0
 local savingEnabled = true
 local store: GlobalDataStore? = nil
 
@@ -228,8 +231,13 @@ function PlayerData.save(profile: Profile, release: boolean)
 		task.wait(0.1)
 	end
 	profile.saving = true
-	writeData(profile, release)
+	inFlight += 1
+	local ok, err = pcall(writeData, profile, release)
+	inFlight -= 1
 	profile.saving = false
+	if not ok then
+		warn("[PlayerData] save crashed", profile.key, err)
+	end
 end
 
 -- False when DataStores can't be used (Studio without API access).
@@ -301,7 +309,8 @@ function PlayerData.start()
 			end
 		end
 		local deadline = os.clock() + 25
-		while pending > 0 and os.clock() < deadline do
+		-- Wait for everyone still in the game and for leave-saves already running.
+		while (pending > 0 or inFlight > 0) and os.clock() < deadline do
 			task.wait(0.1)
 		end
 	end)
