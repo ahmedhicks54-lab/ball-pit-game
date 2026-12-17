@@ -32,8 +32,11 @@ local CollectRejected = Remotes:WaitForChild("CollectRejected") :: RemoteEvent
 
 -- One colour per level (see Balance.COLOR_*).
 local GOLDEN = Balance.GOLDEN_LEVEL
-local GOLD = Color3.fromRGB(255, 196, 30)
-local GOLD_SHINE = 0.5
+-- Real gold: Roblox's Foil material is a polished metallic gold when
+-- tinted yellow-orange. Extra reflectance would wash it out to grey.
+local GOLD = Color3.fromRGB(255, 190, 35)
+local GOLD_MATERIAL = Enum.Material.Foil
+local GOLD_SHINE = 0
 
 local function levelColor(level: number): Color3
 	if level == GOLDEN then
@@ -81,7 +84,7 @@ local function newBall(level: number, id: number, position: Vector3, anchored: b
 	ball.Size = Vector3.one * Balance.BALL_DIAMETER
 	ball.Color = levelColor(level)
 	-- Glossy: smooth plastic with a bit of mirror shine.
-	ball.Material = Enum.Material.SmoothPlastic
+	ball.Material = if level == GOLDEN then GOLD_MATERIAL else Enum.Material.SmoothPlastic
 	ball.Reflectance = if level == GOLDEN then GOLD_SHINE else BALL_SHINE
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
@@ -186,7 +189,7 @@ local function playPourStreams(level: number, segment: Layout.Segment): () -> ()
 			part.Shape = Enum.PartType.Ball
 			part.Size = Vector3.one * d
 			part.Color = color
-			part.Material = Enum.Material.SmoothPlastic
+			part.Material = if level == GOLDEN then GOLD_MATERIAL else Enum.Material.SmoothPlastic
 			part.Reflectance = if level == GOLDEN then GOLD_SHINE else BALL_SHINE
 			part.Anchored = true
 			part.CanCollide = false
