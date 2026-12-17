@@ -22,16 +22,16 @@ local SoundService = game:GetService("SoundService")
 local Sounds = {}
 
 Sounds.Ids = {
-	VacuumLoop = "", -- looping vacuum motor hum, plays while you hold the vacuum
-	BallPop = "", -- short soft "pop"/"thwip" when a ball is sucked in
-	BagFull = "", -- gentle "nope"/thud when the bag is full
-	Deposit = "", -- coins/cash register when you empty the bag on a deposit pad
-	Purchase = "", -- happy "ka-ching"/upgrade chime when you buy something
-	UIClick = "", -- soft click for shop buttons
-	WallOpen = "", -- glass sliding/whoosh when a red wall opens
-	LevelComplete = "", -- short celebration jingle when a pit is cleared
-	Refill = "", -- rumbling pipe/pouring balls when a pit refills
-	Music = "", -- calm background music loop (optional)
+	VacuumLoop = "9120361051", -- looping vacuum motor hum, plays while you hold the vacuum
+	BallPop = "9119669074", -- short soft "pop"/"thwip" when a ball is sucked in
+	BagFull = "9113537815", -- gentle "nope"/thud when the bag is full
+	Deposit = "9113728625", -- coins/cash register when you empty the bag on a deposit pad
+	Purchase = "9117886786", -- happy "ka-ching"/upgrade chime when you buy something
+	UIClick = "9119717523", -- soft click for shop buttons
+	WallOpen = "9120769331", -- glass sliding/whoosh when a red wall opens
+	LevelComplete = "9120974378", -- short celebration jingle when a pit is cleared
+	Refill = "9114185827", -- rumbling pipe/pouring balls when a pit refills
+	Music = "9046863253", -- calm background music loop (optional)
 }
 
 Sounds.Volumes = {
