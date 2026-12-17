@@ -1,0 +1,33 @@
+{
+  "name": "ball-pit-game",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "Shared": {
+        "$path": "src/shared"
+      },
+      "Remotes": {
+        "$className": "Folder",
+        "ClientReady": { "$className": "RemoteEvent" },
+        "Collect": { "$className": "RemoteEvent" },
+        "CollectRejected": { "$className": "RemoteEvent" },
+        "PlayerState": { "$className": "RemoteEvent" },
+        "LevelState": { "$className": "RemoteEvent" },
+        "Notify": { "$className": "RemoteEvent" },
+        "Buy": { "$className": "RemoteFunction" }
+      }
+    },
+    "ServerScriptService": {
+      "Server": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Client": {
+          "$path": "src/client"
+        }
+      }
+    }
+  }
+}
