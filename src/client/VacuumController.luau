@@ -8,6 +8,7 @@
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
 
 local Balance = require(ReplicatedStorage.Shared.Balance)
 local Sounds = require(ReplicatedStorage.Shared.Sounds)
@@ -57,20 +58,99 @@ local function setActive(on: boolean)
 	end
 end
 
+-- On phones and tablets a tap on the 3D world is often eaten by the camera
+-- or the thumbstick, so Tool.Activated is unreliable there. Touch players get
+-- an on-screen button instead that switches the vacuum on and off.
+local touchOn = false
+local touchButton: TextButton? = nil
+
+local function refreshTouchButton()
+	local button = touchButton
+	if not button then
+		return
+	end
+	button.Text = if touchOn then "STOP" else "VACUUM"
+	button.BackgroundColor3 = if touchOn then Color3.fromRGB(235, 70, 80) else Color3.fromRGB(60, 190, 110)
+end
+
+local function setTouch(on: boolean)
+	touchOn = on
+	setActive(on)
+	refreshTouchButton()
+	if on then
+		-- Make sure the vacuum is in your hands.
+		local character = player.Character
+		local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+		local backpack = player:FindFirstChild("Backpack")
+		local tool = backpack and backpack:FindFirstChild("Vacuum")
+		if humanoid and tool and tool:IsA("Tool") then
+			humanoid:EquipTool(tool)
+		end
+	end
+end
+
+local function buildTouchButton()
+	if touchButton or not UserInputService.TouchEnabled then
+		return
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "VacuumTouch"
+	gui.ResetOnSpawn = false
+	gui.DisplayOrder = 5
+	local button = Instance.new("TextButton")
+	button.Name = "VacuumButton"
+	button.AnchorPoint = Vector2.new(1, 1)
+	-- Sits just above Roblox's jump button.
+	button.Position = UDim2.new(1, -24, 1, -175)
+	button.Size = UDim2.fromOffset(96, 96)
+	button.Font = Enum.Font.FredokaOne
+	button.TextScaled = true
+	button.TextColor3 = Color3.new(1, 1, 1)
+	button.AutoButtonColor = true
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(1, 0)
+	corner.Parent = button
+	local stroke = Instance.new("UIStroke")
+	stroke.Thickness = 3
+	stroke.Color = Color3.new(1, 1, 1)
+	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Parent = button
+	local padding = Instance.new("UIPadding")
+	padding.PaddingLeft = UDim.new(0, 12)
+	padding.PaddingRight = UDim.new(0, 12)
+	padding.Parent = button
+	button.Activated:Connect(function()
+		setTouch(not touchOn)
+	end)
+	button.Parent = gui
+	gui.Parent = player:WaitForChild("PlayerGui")
+	touchButton = button
+	refreshTouchButton()
+end
+
 local function hookTool(tool: Tool)
 	tool.Activated:Connect(function()
 		setActive(true)
 	end)
 	tool.Deactivated:Connect(function()
-		setActive(false)
+		-- A screen tap ends straight away; don't let it cancel the touch button.
+		if not touchOn then
+			setActive(false)
+		end
 	end)
 	tool.Unequipped:Connect(function()
 		setActive(false)
+		if touchOn then
+			touchOn = false
+			refreshTouchButton()
+		end
 	end)
 end
 
 local function onCharacter(character: Model)
 	setActive(false)
+	touchOn = false
+	refreshTouchButton()
 	local function check(child: Instance)
 		if child:IsA("Tool") and child.Name == "Vacuum" and not child:GetAttribute("Hooked") then
 			child:SetAttribute("Hooked", true)
@@ -286,6 +366,7 @@ local function step(dt: number)
 end
 
 function VacuumController.start()
+	buildTouchButton()
 	player.CharacterAdded:Connect(onCharacter)
 	if player.Character then
 		onCharacter(player.Character)
