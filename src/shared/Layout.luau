@@ -48,7 +48,7 @@ Layout.MIN_PIT_SIDE = 7
 Layout.MAX_PIT_HALF_WIDTH = 12
 -- Pits never get longer than this. Pits with more balls sink into the floor
 -- instead, so the balls still sit about PIT_FILL_LAYERS deep above floor level.
-Layout.MAX_PIT_LENGTH = 40
+Layout.MAX_PIT_LENGTH = 48
 -- Pits at least this deep get ladders so you can always climb out.
 Layout.LADDER_DEPTH = 1.6
 

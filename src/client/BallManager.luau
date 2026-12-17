@@ -49,6 +49,18 @@ local BALL_PHYSICS = PhysicalProperties.new(0.4, 0.4, 0.35, 1, 1)
 local MATERIALIZE_DISTANCE = 20 -- studs past a segment's ends
 local SPAWNS_PER_FRAME = 120
 local POUR_SECONDS = 3.5
+-- Only the top layers of a pit are real balls. Everything under them is a
+-- solid "bed" (so nobody sinks), and it turns back into real balls one
+-- layer at a time as you dig down. That way a pit can hold 100,000+ balls
+-- without lag.
+local REAL_LAYERS = 3
+
+local bedFolder = Instance.new("Folder")
+bedFolder.Name = "PitBeds"
+bedFolder.Parent = workspace
+
+local exposeLayers: (pit: any) -> ()
+local setBed: (pit: any, layers: number) -> ()
 
 export type BallInfo = { level: number, id: number }
 
@@ -60,6 +72,9 @@ type Pit = {
 	parts: { [number]: Part },
 	materialized: boolean,
 	spawnToken: number, -- bumps to cancel an in-progress spawn
+	count: number, -- how many ids are in `ids`
+	bedLayers: number, -- full layers under the real balls that are only a solid bed
+	bed: Part?,
 }
 
 local BallManager = {}
@@ -140,6 +155,47 @@ local function destroyParts(pit: Pit)
 		part:Destroy()
 	end
 	pit.parts = {}
+	setBed(pit, 0)
+end
+
+local function perLayer(segment: Layout.Segment): number
+	local d = Balance.BALL_DIAMETER
+	return math.max(1, math.floor(segment.pitLength / d)) * math.max(1, math.floor(segment.pitHalfWidth * 2 / d))
+end
+
+-- Full layers that should be bed (not real balls) for this many balls.
+local function bedLayersFor(segment: Layout.Segment, count: number): number
+	return math.max(0, count // perLayer(segment) - REAL_LAYERS)
+end
+
+-- Makes the bed fill the bottom `layers` layers of the pit.
+setBed = function(pit: Pit, layers: number)
+	pit.bedLayers = layers
+	if layers <= 0 then
+		if pit.bed then
+			pit.bed:Destroy()
+			pit.bed = nil
+		end
+		return
+	end
+	local segment = Layout.Segments[pit.level]
+	local d = Balance.BALL_DIAMETER
+	local bed = pit.bed
+	if not bed then
+		local part = Instance.new("Part")
+		part.Name = "Bed" .. pit.level
+		part.Anchored = true
+		part.CanTouch = false
+		part.CanQuery = false
+		part.Material = Enum.Material.SmoothPlastic
+		part.Color = (if pit.level == GOLDEN then GOLD else levelColor(pit.level)):Lerp(Color3.new(0, 0, 0), 0.35)
+		part.Parent = bedFolder
+		pit.bed = part
+		bed = part
+	end
+	local height = layers * d + 0.05
+	;(bed :: Part).Size = Vector3.new(segment.pitLength, height, segment.pitHalfWidth * 2)
+	;(bed :: Part).Position = Vector3.new(segment.pitCenterX, -segment.depth + height / 2, 0)
 end
 
 local function sortedIds(pit: Pit): { number }
@@ -248,7 +304,14 @@ local function materialize(pit: Pit, pour: boolean)
 	pit.spawnToken += 1
 	local token = pit.spawnToken
 	local segment = Layout.Segments[pit.level]
-	local list = sortedIds(pit)
+	local all = sortedIds(pit)
+	local total = #all
+	pit.count = total
+	local bedLayers = bedLayersFor(segment, total)
+	setBed(pit, bedLayers)
+	-- Only the balls above the bed get parts; `offset` keeps their layer.
+	local offset = bedLayers * perLayer(segment)
+	local list = table.move(all, offset + 1, total, 1, {})
 
 	task.spawn(function()
 		if pour then
@@ -263,7 +326,7 @@ local function materialize(pit: Pit, pour: boolean)
 					return
 				end
 				if pit.ids[id] and not pit.parts[id] then
-					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1, #list), true)
+					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, offset + index - 1, total), true)
 				end
 				if index % perFrame == 0 then
 					RunService.Heartbeat:Wait()
@@ -276,7 +339,7 @@ local function materialize(pit: Pit, pour: boolean)
 					return
 				end
 				if pit.ids[id] and not pit.parts[id] then
-					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1, #list), true)
+					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, offset + index - 1, total), true)
 				end
 				if index % SPAWNS_PER_FRAME == 0 then
 					RunService.Heartbeat:Wait()
@@ -304,6 +367,9 @@ local function makeLockedPit(level: number): Pit
 		parts = {},
 		materialized = false,
 		spawnToken = 0,
+		count = Balance.Levels[level].pitSize,
+		bedLayers = 0,
+		bed = nil,
 	}
 end
 
@@ -325,6 +391,9 @@ local function onLevelState(state: Types.LevelState)
 		parts = {},
 		materialized = false,
 		spawnToken = if existing then existing.spawnToken + 1 else 0,
+		count = state.spawnCount,
+		bedLayers = 0,
+		bed = nil,
 	}
 	pits[state.level] = pit
 	if wasMaterialized then
@@ -342,6 +411,9 @@ local function onRejected(level: number, generation: number, ids: { number })
 	end
 	local segment = Layout.Segments[level]
 	for _, id in ids do
+		if not pit.ids[id] then
+			pit.count += 1
+		end
 		pit.ids[id] = true
 		if pit.materialized and not pit.parts[id] then
 			-- Drop it back into the pit from above.
@@ -353,6 +425,37 @@ local function onRejected(level: number, generation: number, ids: { number })
 			pit.parts[id] = newBall(level, id, position, false)
 		end
 	end
+end
+
+-- As you dig, turn the top layer of the bed back into real balls so there
+-- are always about REAL_LAYERS layers of real balls above it.
+exposeLayers = function(pit: Pit)
+	if not pit.materialized or pit.bedLayers <= 0 then
+		return
+	end
+	local segment = Layout.Segments[pit.level]
+	local target = bedLayersFor(segment, pit.count)
+	if target >= pit.bedLayers then
+		return
+	end
+	local per = perLayer(segment)
+	local hidden = {}
+	local need = (pit.bedLayers - target) * per
+	for id in pit.ids do
+		if not pit.parts[id] then
+			table.insert(hidden, id)
+			if #hidden >= need then
+				break
+			end
+		end
+	end
+	local first = target * per
+	for i, id in hidden do
+		local index = first + i - 1
+		-- Pass a total that makes this a full layer (no random scatter).
+		pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index, (index // per + 1) * per), true)
+	end
+	setBed(pit, target)
 end
 
 -- Info about a ball part, or nil if it isn't a ball we can vacuum.
@@ -426,11 +529,17 @@ function BallManager.consume(part: BasePart)
 	infoByPart[part :: Part] = nil
 	local pit = pits[info.level]
 	if pit then
+		if pit.ids[info.id] then
+			pit.count -= 1
+		end
 		pit.ids[info.id] = nil
 		pit.parts[info.id] = nil
 	end
 	local position = part.Position
 	part:Destroy()
+	if pit then
+		exposeLayers(pit)
+	end
 	-- Let the balls resting on top of it fall into the gap.
 	wakeAbove(position)
 end
