@@ -5,18 +5,15 @@
 	The idea in one paragraph
 	-------------------------
 	There are 100 levels. Each pit has a few more balls than the last
-	(PIT_GROWTH_PER_LEVEL), and each level's deposit pad pays a bit more than
+	(FIRST_PIT_SIZE up to LAST_PIT_SIZE), and each level's deposit pad pays a bit more than
 	the last (MULTIPLIER_GROWTH, rounded to friendly numbers). Upgrade prices
 	are NOT typed in by hand: each upgrade is assigned to the level where you
 	are meant to buy it, and its price is a fixed share of what clearing that
 	level's pit pays. That keeps prices, pit sizes and multipliers locked
 	together: change any knob and every price follows.
 
-	Pacing is set in seconds. Each level is meant to take LEVEL_SECONDS_FIRST
-	(level 1) rising to LEVEL_SECONDS_LAST (level 100). To open a level's red
-	wall you vacuum that level's "goal" of balls; the pit refills as you go,
-	so later levels take a few refills. The goal is worked out from how fast
-	you vacuum with the gear you should own by then.
+	To open a level's red wall you empty its pit once (its "goal" is its
+	pit size). Pits grow from FIRST_PIT_SIZE to LAST_PIT_SIZE balls.
 
 	Each level opens one vacuum and one bag. Each costs UPGRADE_SHARE of what
 	you earn in that level, so by the time the wall opens you can afford both.
@@ -37,7 +34,10 @@ Balance.BALL_VALUE = 1
 
 Balance.LEVEL_COUNT = 100
 Balance.FIRST_PIT_SIZE = 2500 -- balls in the level 1 pit
-Balance.PIT_GROWTH_PER_LEVEL = 25 -- each pit has this many more balls than the last
+Balance.LAST_PIT_SIZE = 15000 -- balls in the level 100 pit (pits grow evenly by %)
+-- A level's red wall opens when you have emptied its pit once: the pit
+-- holds exactly the balls you need. Bigger pits sink deeper into the floor
+-- (see Layout) instead of piling up over the cushion.
 Balance.MULTIPLIER_GROWTH = 1.15 -- each deposit pad pays about this many times the last
 
 -- There are 100 vacuums and 100 bags (tier 1 of each is free). Tier N needs
@@ -47,13 +47,10 @@ Balance.UPGRADE_COUNT = 100
 Balance.UPGRADE_LEAD = 2
 -- Price = this share of the clear payout of the level that unlocks it.
 -- Each upgrade costs this share of what a level earns (two per level).
-Balance.UPGRADE_SHARE = 0.45
+Balance.UPGRADE_SHARE = 0.8
 -- Tier 2 shares level 1 with tier 3, so it costs less.
 Balance.FIRST_UPGRADE_DISCOUNT = 0.45
 
--- Pacing (seconds of play). Level 1 takes about 2.5 minutes, level 100 about 8.
-Balance.LEVEL_SECONDS_FIRST = 150
-Balance.LEVEL_SECONDS_LAST = 480
 -- Rough seconds for one walk to the deposit pad and back, used for pacing only.
 Balance.TRIP_SECONDS = 10
 
@@ -74,7 +71,7 @@ Balance.COLOR_VALUE = 1
 
 -- Vacuum stats grow a little every tier, alongside the pits.
 Balance.VACUUM_START_SUCK_RATE = 50 -- balls per second the nozzle swallows
-Balance.VACUUM_SUCK_GROWTH = 1.02 -- per tier
+Balance.VACUUM_SUCK_GROWTH = 1.015 -- per tier
 Balance.VACUUM_START_RANGE = 8 -- studs; balls closer than this get pulled
 Balance.VACUUM_MAX_RANGE = 20 -- range at the last tier
 Balance.VACUUM_START_PULL_SPEED = 22 -- studs/second balls fly toward you
@@ -116,7 +113,7 @@ Balance.VACUUM_RANKS = { "", "Turbo", "Hyper", "Mega", "Ultra" }
 
 -- Bag tier 1 is what you start with.
 Balance.BAG_START_CAPACITY = 125
-Balance.BAG_GROWTH = 1.045 -- per tier (plus the early bonus)
+Balance.BAG_GROWTH = 1.035 -- per tier (plus the early bonus)
 -- Every bag is a "<size> Vacuum Bag". The sizes are spread evenly over
 -- the tiers with I, II, III ... inside each size, ending on Titanic.
 Balance.BAG_SIZES = {
@@ -253,9 +250,17 @@ local function throughput(v: number, b: number): number
 	return capacity / (capacity / rawSuck[v] + Balance.TRIP_SECONDS)
 end
 
-local function levelSeconds(level: number): number
+local function pitSizeOf(level: number): number
 	local t = (level - 1) / (Balance.LEVEL_COUNT - 1)
-	return Balance.LEVEL_SECONDS_FIRST + (Balance.LEVEL_SECONDS_LAST - Balance.LEVEL_SECONDS_FIRST) * t
+	local size = Balance.FIRST_PIT_SIZE * (Balance.LAST_PIT_SIZE / Balance.FIRST_PIT_SIZE) ^ t
+	return math.floor(size / 25 + 0.5) * 25
+end
+
+-- Seconds a level takes: emptying its pit with the gear you should own by
+-- then (about tier level + 1 of each).
+local function levelSeconds(level: number): number
+	local gear = math.min(Balance.UPGRADE_COUNT, level + 1)
+	return pitSizeOf(level) / throughput(gear, gear)
 end
 
 local function nice(value: number): number
@@ -264,14 +269,12 @@ end
 
 Balance.Levels = {} :: { LevelInfo }
 for index = 1, Balance.LEVEL_COUNT do
-	local pitSize = Balance.FIRST_PIT_SIZE + Balance.PIT_GROWTH_PER_LEVEL * (index - 1)
+	local pitSize = pitSizeOf(index)
 	local multiplier = twoFigures(Balance.MULTIPLIER_GROWTH ^ (index - 1))
 	if multiplier >= 10 then
 		multiplier = math.floor(multiplier + 0.5)
 	end
-	-- While here you should own about tier index + 1 of each.
-	local gear = math.min(upgradeCount, index + 1)
-	local goal = math.max(pitSize, nice(levelSeconds(index) * throughput(gear, gear)))
+	local goal = pitSize
 	table.insert(Balance.Levels, {
 		index = index,
 		pitSize = pitSize,

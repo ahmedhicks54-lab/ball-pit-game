@@ -51,7 +51,7 @@ local function leave(player: Player)
 	local level = player:GetAttribute("GoldenReturnLevel")
 	local index = if typeof(level) == "number" then math.clamp(level, 1, Balance.LEVEL_COUNT) else 1
 	local segment = Layout.Segments[index]
-	local stand = Vector3.new(segment.startX + 12, 3.5, Layout.FLOOR_MAX_Z - 4)
+	local stand = Vector3.new(segment.pitEndX + Layout.EXIT_LENGTH / 2, 3.5, Layout.FLOOR_MAX_Z - 4)
 	teleport(player, CFrame.lookAt(stand, stand + Vector3.new(1, 0, 0)))
 end
 

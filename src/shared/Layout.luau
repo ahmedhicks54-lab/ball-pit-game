@@ -46,6 +46,11 @@ Layout.EXIT_LENGTH = 14
 Layout.PIT_FILL_LAYERS = 1.2
 Layout.MIN_PIT_SIDE = 7
 Layout.MAX_PIT_HALF_WIDTH = 12
+-- Pits never get longer than this. Pits with more balls sink into the floor
+-- instead, so the balls still sit about PIT_FILL_LAYERS deep above floor level.
+Layout.MAX_PIT_LENGTH = 40
+-- Pits at least this deep get ladders so you can always climb out.
+Layout.LADDER_DEPTH = 1.6
 
 export type Segment = {
 	level: number,
@@ -62,22 +67,32 @@ export type Segment = {
 	mouthZ: number, -- pipe mouths pour at +/- this Z
 	wallX: number,
 	pipeCount: number, -- refill pipes per side
+	depth: number, -- how far the pit floor sinks below the hall floor
 }
 
-local function pitSizeFor(pitSize: number): (number, number)
+local function pitSizeFor(pitSize: number): (number, number, number)
 	local d = Balance.BALL_DIAMETER
 	local area = pitSize * d * d / Layout.PIT_FILL_LAYERS
 	local side = math.max(Layout.MIN_PIT_SIDE, math.sqrt(area))
 	local halfWidth = math.min(Layout.MAX_PIT_HALF_WIDTH, math.ceil(side / 2))
 	local length = math.max(Layout.MIN_PIT_SIDE, math.ceil(area / (halfWidth * 2)))
-	return length, halfWidth
+	if length <= Layout.MAX_PIT_LENGTH then
+		return length, halfWidth, 0
+	end
+	-- Too many balls for the floor area: sink the pit so the top of the
+	-- balls stays at the usual height.
+	length = Layout.MAX_PIT_LENGTH
+	local perLayer = math.floor(length / d) * math.floor(halfWidth * 2 / d)
+	local layers = pitSize / perLayer
+	local depth = math.ceil((layers - Layout.PIT_FILL_LAYERS) * d * 10) / 10
+	return length, halfWidth, depth
 end
 
 Layout.Segments = {} :: { Segment }
 local cursor = 0
 for index = 1, Balance.LEVEL_COUNT do
 	local level = Balance.Levels[index]
-	local pitLength, pitHalfWidth = pitSizeFor(level.pitSize)
+	local pitLength, pitHalfWidth, depth = pitSizeFor(level.pitSize)
 	local startX = cursor
 	local pitStartX = startX + Layout.LOBBY_LENGTH
 	local pitEndX = pitStartX + pitLength
@@ -97,6 +112,7 @@ for index = 1, Balance.LEVEL_COUNT do
 		mouthZ = math.max(0, pitHalfWidth - 1),
 		wallX = endX - Layout.WALL_THICKNESS / 2,
 		pipeCount = math.max(1, math.floor(pitLength / 18)),
+		depth = depth,
 	})
 	cursor = endX
 end
@@ -136,6 +152,7 @@ do
 		mouthZ = half - 1,
 		wallX = endX,
 		pipeCount = Layout.GOLDEN_PIPES_PER_SIDE,
+		depth = 0,
 	}
 end
 Layout.Golden = Layout.Segments[Balance.GOLDEN_LEVEL]

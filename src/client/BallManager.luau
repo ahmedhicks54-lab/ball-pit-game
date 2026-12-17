@@ -114,7 +114,7 @@ local function gridPosition(segment: Layout.Segment, index: number, total: numbe
 		-- Loose balls on top: anywhere in the pit, resting at random depths
 		-- in the dips between the balls below, some piled a little higher.
 		local width = segment.pitHalfWidth * 2 - d
-		local baseY = -Layout.PIT_DEPTH + d / 2 + 0.05 + fullLayers * d
+		local baseY = -segment.depth + d / 2 + 0.05 + fullLayers * d
 		return Vector3.new(
 			segment.pitStartX + d / 2 + math.random() * (segment.pitLength - d),
 			baseY - d * 0.25 + math.random() * d * (if math.random() < 0.15 then 0.9 else 0.3),
@@ -127,7 +127,7 @@ local function gridPosition(segment: Layout.Segment, index: number, total: numbe
 	local jitter = d * 0.08
 	return Vector3.new(
 		segment.pitStartX + d / 2 + ix * d + (math.random() - 0.5) * jitter,
-		-Layout.PIT_DEPTH + d / 2 + 0.05 + layer * d + lift,
+		-segment.depth + d / 2 + 0.05 + layer * d + lift,
 		-segment.pitHalfWidth + d / 2 + iz * d + (math.random() - 0.5) * jitter
 	)
 end
@@ -176,7 +176,7 @@ local function playPourStreams(level: number, segment: Layout.Segment): () -> ()
 		drop.from = mouth + Vector3.new((math.random() - 0.5) * 0.8, 0, (math.random() - 0.5) * 0.8)
 		drop.to = Vector3.new(
 			mouth.X + (math.random() - 0.5) * 5,
-			d,
+			d - segment.depth,
 			mouth.Z + inward * (2 + math.random() * (segment.pitHalfWidth - 2))
 		)
 		drop.born = now

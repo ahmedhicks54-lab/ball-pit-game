@@ -224,10 +224,11 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 	local outerWidth = half * 2 + t * 2
 	local cx = segment.pitCenterX
 
+	local depth = segment.depth
 	makePart({
 		Name = "PitMat",
 		Size = Vector3.new(segment.pitLength, 0.1, half * 2),
-		Position = Vector3.new(cx, 0.05, 0),
+		Position = Vector3.new(cx, 0.05 - depth, 0),
 		Color = pitMat,
 		Material = M.Fabric,
 		CanCollide = false,
@@ -285,6 +286,49 @@ local function buildCushion(segment: Layout.Segment, model: Instance)
 			})
 		end
 	end
+	if depth > 0 then
+		-- The sunken part: a floor at the bottom and padded walls down to it.
+		makePart({
+			Name = "PitBottom",
+			Size = Vector3.new(segment.pitLength + 2, 1, half * 2 + 2),
+			Position = Vector3.new(cx, -depth - 0.5, 0),
+			Color = pitMat,
+			Material = M.Fabric,
+			Parent = model,
+		})
+		local wallHeight = depth + 1
+		for _, spec in {
+			{ Vector3.new(segment.pitLength + 2, wallHeight, 1), Vector3.new(cx, 0, -(half + 0.5)) },
+			{ Vector3.new(segment.pitLength + 2, wallHeight, 1), Vector3.new(cx, 0, half + 0.5) },
+			{ Vector3.new(1, wallHeight, half * 2), Vector3.new(segment.pitStartX - 0.5, 0, 0) },
+			{ Vector3.new(1, wallHeight, half * 2), Vector3.new(segment.pitEndX + 0.5, 0, 0) },
+		} do
+			makePart({
+				Name = "PitLiner",
+				Size = spec[1],
+				Position = spec[2] + Vector3.new(0, -wallHeight / 2 + 0.01, 0),
+				Color = cushion,
+				Material = M.Leather,
+				Parent = model,
+			})
+		end
+		if depth >= Layout.LADDER_DEPTH then
+			-- Deep pits get ladders in the corners so you can always climb out.
+			for _, x in { segment.pitStartX + 1, segment.pitEndX - 1 } do
+				for _, z in { -(half - 1), half - 1 } do
+					local ladder = Instance.new("TrussPart")
+					ladder.Name = "Ladder"
+					ladder.Anchored = true
+					ladder.Size = Vector3.new(2, math.ceil(depth + h + 2), 2)
+					ladder.Position = Vector3.new(x, -depth + ladder.Size.Y / 2, z)
+					ladder.Color = COLORS.gold
+					ladder.Material = M.Metal
+					ladder.Parent = model
+				end
+			end
+		end
+	end
+
 	-- A padded step on the lobby side makes climbing in easy.
 	makePart({
 		Name = "Step",
@@ -477,7 +521,8 @@ end
 -- A golden door in the lobby wall of every level after the first. It leads
 -- to the Infinite Golden Ball Pit (GoldenPit handles the prompt).
 local function buildGoldenDoor(segment: Layout.Segment, model: Instance)
-	local x = segment.startX + 12
+	-- In the open space after the pit, where nothing stands in front of it.
+	local x = segment.pitEndX + Layout.EXIT_LENGTH / 2
 	local wallZ = Layout.FLOOR_MAX_Z
 	local door = Instance.new("Model")
 	door.Name = "GoldenDoor"
@@ -534,7 +579,7 @@ local function buildGoldenDoor(segment: Layout.Segment, model: Instance)
 	-- Sign over the door
 	local sign = makePart({
 		Name = "GoldenSign",
-		Size = Vector3.new(15, 2.4, 0.3),
+		Size = Vector3.new(12, 2.4, 0.3),
 		Position = Vector3.new(x, height + 2.4, wallZ - 0.3),
 		Color = COLORS.black,
 		Parent = door,
@@ -542,7 +587,7 @@ local function buildGoldenDoor(segment: Layout.Segment, model: Instance)
 	addSurfaceText(sign, Enum.NormalId.Front, "INFINITE GOLDEN BALL PIT", COLORS.gold)
 	makeDecor({
 		Name = "SignTrim",
-		Size = Vector3.new(15.4, 2.8, 0.2),
+		Size = Vector3.new(12.4, 2.8, 0.2),
 		Position = Vector3.new(x, height + 2.4, wallZ - 0.1),
 		Color = COLORS.gold,
 		Material = M.Neon,
@@ -577,14 +622,43 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z
 	local floorCenterZ = (Layout.FLOOR_MAX_Z + Layout.FLOOR_MIN_Z) / 2
 
-	makePart({
-		Name = "Floor",
-		Size = Vector3.new(length, 1, floorWidth),
-		Position = Vector3.new(segment.startX + length / 2, -0.5, floorCenterZ),
-		Color = COLORS.floorTile,
-		Material = M.CeramicTiles,
-		Parent = model,
-	})
+	if segment.depth <= 0 then
+		makePart({
+			Name = "Floor",
+			Size = Vector3.new(length, 1, floorWidth),
+			Position = Vector3.new(segment.startX + length / 2, -0.5, floorCenterZ),
+			Color = COLORS.floorTile,
+			Material = M.CeramicTiles,
+			Parent = model,
+		})
+	else
+		-- Leave a hole where the pit sinks into the floor.
+		local half = segment.pitHalfWidth
+		local before = segment.pitStartX - segment.startX
+		local after = segment.endX - segment.pitEndX
+		local pieces = {
+			{ Vector3.new(before, 1, floorWidth), Vector3.new(segment.startX + before / 2, -0.5, floorCenterZ) },
+			{ Vector3.new(after, 1, floorWidth), Vector3.new(segment.pitEndX + after / 2, -0.5, floorCenterZ) },
+			{
+				Vector3.new(segment.pitLength, 1, -half - Layout.FLOOR_MIN_Z),
+				Vector3.new(segment.pitCenterX, -0.5, (Layout.FLOOR_MIN_Z - half) / 2),
+			},
+			{
+				Vector3.new(segment.pitLength, 1, Layout.FLOOR_MAX_Z - half),
+				Vector3.new(segment.pitCenterX, -0.5, (Layout.FLOOR_MAX_Z + half) / 2),
+			},
+		}
+		for _, piece in pieces do
+			makePart({
+				Name = "Floor",
+				Size = piece[1],
+				Position = piece[2],
+				Color = COLORS.floorTile,
+				Material = M.CeramicTiles,
+				Parent = model,
+			})
+		end
+	end
 	-- A deep red rug under the shop and deposit pad.
 	makeDecor({
 		Name = "Rug",
