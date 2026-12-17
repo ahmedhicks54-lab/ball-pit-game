@@ -90,19 +90,45 @@ end
 
 -- A tidy grid inside the pit, layer by layer, with a little jitter so it
 -- looks natural. Starting from a grid avoids balls exploding apart.
-local function gridPosition(segment: Layout.Segment, index: number): Vector3
+local function gcd(a: number, b: number): number
+	while b ~= 0 do
+		a, b = b, a % b
+	end
+	return a
+end
+
+-- A step through the cells of a layer that visits them all in a scattered
+-- order (any step that shares no factor with the cell count works).
+local function scatterStep(perLayer: number): number
+	local step = math.floor(perLayer * 0.618) + 1
+	while gcd(step, perLayer) ~= 1 do
+		step += 1
+	end
+	return step
+end
+
+-- Full layers are laid in neat rows. The last, partly filled layer is
+-- spread evenly over the whole pit instead of a slab in one corner.
+local function gridPosition(segment: Layout.Segment, index: number, total: number): Vector3
 	local d = Balance.BALL_DIAMETER
 	local nx = math.max(1, math.floor(segment.pitLength / d))
 	local nz = math.max(1, math.floor(segment.pitHalfWidth * 2 / d))
 	local perLayer = nx * nz
 	local layer = index // perLayer
 	local inLayer = index % perLayer
+	local fullLayers = total // perLayer
+	local lift = 0
+	if layer >= fullLayers then
+		inLayer = (inLayer * scatterStep(perLayer)) % perLayer
+		-- Loose balls on top sink a little between the ones below.
+		lift = -d * 0.18
+	end
 	local ix = inLayer % nx
 	local iz = inLayer // nx
 	local jitter = d * 0.08
 	return Vector3.new(
 		segment.pitStartX + d / 2 + ix * d + (math.random() - 0.5) * jitter,
-		-Layout.PIT_DEPTH + d / 2 + 0.05 + layer * d,
+		-Layout.PIT_DEPTH + d / 2 + 0.05 + layer * d + lift,
 		-segment.pitHalfWidth + d / 2 + iz * d + (math.random() - 0.5) * jitter
 	)
 end
@@ -126,6 +152,97 @@ local function sortedIds(pit: Pit): { number }
 	return list
 end
 
+-- Streams of balls arcing out of every pipe mouth into the pit. Purely a
+-- visual: a small pool of anchored, non-colliding balls per pipe, moved
+-- along a curve each frame. Returns a function that stops the streams
+-- (they finish the balls already in the air first).
+local STREAM_BALLS_PER_PIPE = 14
+local STREAM_FLIGHT = 0.55
+local function playPourStreams(level: number, segment: Layout.Segment): () -> ()
+	local color = levelColor(level)
+	local d = Balance.BALL_DIAMETER
+	type Drop = { part: Part, from: Vector3, to: Vector3, born: number }
+	local drops: { Drop } = {}
+	local fx = Instance.new("Folder")
+	fx.Name = "PourStreams"
+	fx.Parent = workspace
+	local mouths: { Vector3 } = {}
+	for _, x in Layout.pipeXs(segment) do
+		for _, side in { -1, 1 } do
+			table.insert(mouths, Vector3.new(x, Layout.PIPE_HEIGHT - Layout.PIPE_RADIUS * 0.6, side * segment.mouthZ))
+		end
+	end
+	local function launch(drop: Drop, mouth: Vector3, now: number)
+		local inward = if mouth.Z > 0 then -1 else 1
+		drop.from = mouth + Vector3.new((math.random() - 0.5) * 0.8, 0, (math.random() - 0.5) * 0.8)
+		drop.to = Vector3.new(
+			mouth.X + (math.random() - 0.5) * 5,
+			d,
+			mouth.Z + inward * (2 + math.random() * (segment.pitHalfWidth - 2))
+		)
+		drop.born = now
+	end
+	local now = os.clock()
+	for m, mouth in mouths do
+		for i = 1, STREAM_BALLS_PER_PIPE do
+			local part = Instance.new("Part")
+			part.Name = "PourBall"
+			part.Shape = Enum.PartType.Ball
+			part.Size = Vector3.one * d
+			part.Color = color
+			part.Material = Enum.Material.SmoothPlastic
+			part.Reflectance = BALL_SHINE
+			part.Anchored = true
+			part.CanCollide = false
+			part.CanQuery = false
+			part.CanTouch = false
+			part.CastShadow = false
+			part.Transparency = 1
+			part.Parent = fx
+			local drop: Drop = { part = part, from = mouth, to = mouth, born = 0 }
+			-- Stagger so the stream is continuous from the start.
+			launch(drop, mouth, now - STREAM_FLIGHT * (i / STREAM_BALLS_PER_PIPE) + 0.001 * m)
+			drop.born += STREAM_FLIGHT -- first ones wait their turn
+			table.insert(drops, drop)
+		end
+	end
+	local stopping = false
+	local connection: RBXScriptConnection
+	connection = RunService.RenderStepped:Connect(function()
+		local t = os.clock()
+		local alive = 0
+		for index, drop in drops do
+			local p = (t - drop.born) / STREAM_FLIGHT
+			if p >= 1 then
+				if stopping then
+					drop.part.Transparency = 1
+					continue
+				end
+				launch(drop, mouths[(index - 1) // STREAM_BALLS_PER_PIPE + 1], t)
+				p = 0
+			end
+			if p < 0 then
+				drop.part.Transparency = 1
+				alive += 1
+				continue
+			end
+			alive += 1
+			-- Shoot out of the mouth, then fall under gravity into the pit.
+			local flat = drop.from:Lerp(drop.to, p)
+			local y = drop.from.Y + (drop.to.Y - drop.from.Y) * p * p + math.sin(p * math.pi) * 1.2
+			drop.part.CFrame = CFrame.new(flat.X, y, flat.Z)
+			drop.part.Transparency = 0
+		end
+		if stopping and alive == 0 then
+			connection:Disconnect()
+			fx:Destroy()
+		end
+	end)
+	return function()
+		stopping = true
+	end
+end
+
 -- Spawns parts for every id in the pit that has none yet.
 local function materialize(pit: Pit, pour: boolean)
 	pit.materialized = true
@@ -136,45 +253,31 @@ local function materialize(pit: Pit, pour: boolean)
 
 	task.spawn(function()
 		if pour then
-			local mouths: { { x: number, side: number } } = {}
-			for _, x in Layout.pipeXs(segment) do
-				for _, side in { -1, 1 } do
-					table.insert(mouths, { x = x, side = side })
-				end
-			end
+			-- The pipes pour a stream of look-alike balls (no physics) while
+			-- the real balls appear frozen in place, bottom layer first, so
+			-- the pit visibly fills up without any lag.
+			local stop = playPourStreams(pit.level, segment)
 			local perFrame = math.max(2, math.ceil(#list / (POUR_SECONDS * 60)))
-			local spawned = 0
-			for _, id in list do
+			for index, id in list do
 				if pit.spawnToken ~= token then
+					stop()
 					return
 				end
 				if pit.ids[id] and not pit.parts[id] then
-					local mouth = mouths[(spawned % #mouths) + 1]
-					local position = Vector3.new(
-						mouth.x + (math.random() - 0.5) * Layout.PIPE_RADIUS,
-						Layout.PIPE_HEIGHT - Layout.PIPE_RADIUS,
-						mouth.side * segment.mouthZ + (math.random() - 0.5) * Layout.PIPE_RADIUS
-					)
-					local ball = newBall(pit.level, id, position, false)
-					ball.AssemblyLinearVelocity = Vector3.new(
-						(math.random() - 0.5) * 4,
-						-2,
-						-mouth.side * (1 + math.random() * segment.pitHalfWidth)
-					)
-					pit.parts[id] = ball
+					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1, #list), true)
 				end
-				spawned += 1
-				if spawned % perFrame == 0 then
+				if index % perFrame == 0 then
 					RunService.Heartbeat:Wait()
 				end
 			end
+			stop()
 		else
 			for index, id in list do
 				if pit.spawnToken ~= token then
 					return
 				end
 				if pit.ids[id] and not pit.parts[id] then
-					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1), true)
+					pit.parts[id] = newBall(pit.level, id, gridPosition(segment, index - 1, #list), true)
 				end
 				if index % SPAWNS_PER_FRAME == 0 then
 					RunService.Heartbeat:Wait()
