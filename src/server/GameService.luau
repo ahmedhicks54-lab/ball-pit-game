@@ -166,7 +166,17 @@ local function startSession(session: Session)
 	if hasGolden(session) then
 		sendPit(session, GOLDEN, false)
 	end
-	if not PlayerData.isSaving() then
+	if PlayerData.isSaving() then
+		local data = session.profile.data
+		local text = if session.profile.existed
+			then `Save loaded: level {data.unlockedLevel}`
+			else "No save found, starting fresh"
+		task.delay(2, function()
+			if session.player.Parent then
+				Notify:FireClient(session.player, "Message", text)
+			end
+		end)
+	else
 		-- Only happens in Studio: tell the tester why nothing will be kept.
 		task.delay(3, function()
 			local text = if RunService:IsStudio()
@@ -200,7 +210,11 @@ local function advanceLevel(session: Session, level: number)
 			data.frontierCollected = 0
 			Notify:FireClient(session.player, "GameComplete", level)
 		end
-		task.spawn(PlayerData.save, session.profile, false)
+		task.spawn(function()
+			if PlayerData.save(session.profile, false) and session.player.Parent then
+				Notify:FireClient(session.player, "Message", "Progress saved!")
+			end
+		end)
 	end
 end
 

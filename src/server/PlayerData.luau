@@ -39,6 +39,7 @@ type Record = {
 
 export type Profile = {
 	player: Player,
+	existed: boolean?,
 	key: string,
 	data: SaveData,
 	saving: boolean,
@@ -148,6 +149,8 @@ do
 end
 
 -- Returns the loaded data, or nil if the record is locked by another server.
+local lastLoadFound = false
+
 local function tryLoad(key: string): (boolean, SaveData?)
 	local activeStore = store :: GlobalDataStore
 	local loaded: SaveData? = nil
@@ -157,9 +160,12 @@ local function tryLoad(key: string): (boolean, SaveData?)
 			local record: Record = if typeof(old) == "table" then old else {}
 			local lock = record.lock
 			if lock and lock.jobId ~= jobId and os.time() - lock.time < LOCK_EXPIRY then
+				print(`[PlayerData] load {key}: locked by another server {lock.jobId}, waiting`)
 				return nil -- someone else holds it; cancel the write
 			end
 			loaded = sanitize(record.data)
+			lastLoadFound = record.data ~= nil
+			print(`[PlayerData] load {key}: found={record.data ~= nil} level={(loaded :: SaveData).unlockedLevel} coins={(loaded :: SaveData).coins}`)
 			return { data = loaded, lock = { jobId = jobId, time = os.time() } }
 		end)
 	end)
@@ -210,12 +216,15 @@ local function writeData(profile: Profile, release: boolean): boolean
 	end
 	local activeStore = store :: GlobalDataStore
 	local snapshot = table.clone(profile.data)
+	local blocked: string? = nil
 	local ok, err = withRetries("save " .. profile.key, function()
+		blocked = nil
 		activeStore:UpdateAsync(profile.key, function(old: Record?)
 			local record: Record = if typeof(old) == "table" then old else {}
 			local lock = record.lock
 			if lock and lock.jobId ~= jobId then
 				-- Another server took over (our lock expired). Don't overwrite it.
+				blocked = lock.jobId
 				return nil
 			end
 			return {
@@ -224,6 +233,13 @@ local function writeData(profile: Profile, release: boolean): boolean
 			}
 		end)
 	end)
+	if ok and blocked then
+		ok = false
+		err = `locked by server {blocked}, this server is {jobId}`
+	end
+	if ok then
+		print(`[PlayerData] saved {profile.key}: level={snapshot.unlockedLevel} coins={snapshot.coins} release={release}`)
+	end
 	if not ok then
 		warn("[PlayerData] Giving up saving", profile.key, err)
 		PlayerData.lastError = tostring(err)
@@ -232,19 +248,21 @@ local function writeData(profile: Profile, release: boolean): boolean
 	return ok
 end
 
-function PlayerData.save(profile: Profile, release: boolean)
+function PlayerData.save(profile: Profile, release: boolean): boolean
 	-- Wait for an in-flight save so the newest data always lands last.
 	while profile.saving do
 		task.wait(0.1)
 	end
 	profile.saving = true
 	inFlight += 1
-	local ok, err = pcall(writeData, profile, release)
+	local ok, result = pcall(writeData, profile, release)
 	inFlight -= 1
 	profile.saving = false
 	if not ok then
-		warn("[PlayerData] save crashed", profile.key, err)
+		warn("[PlayerData] save crashed", profile.key, result)
+		return false
 	end
+	return result == true
 end
 
 -- False when DataStores can't be used (Studio without API access).
@@ -270,7 +288,7 @@ local function onPlayerAdded(player: Player)
 		player:Kick("We couldn't load your save right now, so nothing was changed. Please rejoin in a minute.")
 		return
 	end
-	local profile: Profile = { player = player, key = key, data = data, saving = false, released = false }
+	local profile: Profile = { player = player, key = key, data = data, saving = false, released = false, existed = lastLoadFound }
 	profiles[player] = profile
 	loadedEvent:Fire(player, profile)
 end
