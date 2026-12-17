@@ -52,6 +52,10 @@ local profiles: { [Player]: Profile } = {}
 -- Saves that are still running. When the last player leaves, Roblox shuts the
 -- server down right away; BindToClose waits for these so the leave-save lands.
 local inFlight = 0
+-- Saves still running per save key. If you rejoin and land in the same server
+-- (common on mobile), we must not read your save until the old copy of you has
+-- finished writing it, or we'd load stale data and later save that over it.
+local busyKeys: { [string]: number } = {}
 local savingEnabled = true
 local store: GlobalDataStore? = nil
 
@@ -255,7 +259,12 @@ function PlayerData.save(profile: Profile, release: boolean): boolean
 	end
 	profile.saving = true
 	inFlight += 1
+	busyKeys[profile.key] = (busyKeys[profile.key] or 0) + 1
 	local ok, result = pcall(writeData, profile, release)
+	busyKeys[profile.key] -= 1
+	if busyKeys[profile.key] <= 0 then
+		busyKeys[profile.key] = nil
+	end
 	inFlight -= 1
 	profile.saving = false
 	if not ok then
@@ -274,8 +283,21 @@ function PlayerData.get(player: Player): Profile?
 	return profiles[player]
 end
 
+local onPlayerRemoving: (Player) -> ()
+
 local function onPlayerAdded(player: Player)
 	local key = "player_" .. player.UserId
+	-- An older copy of this player still in this server (rejoined from another
+	-- device or after the app was closed): save and let go of it first.
+	for other, profile in profiles do
+		if other ~= player and profile.key == key then
+			task.spawn(onPlayerRemoving, other)
+		end
+	end
+	local waitUntil = os.clock() + 30
+	while busyKeys[key] and os.clock() < waitUntil do
+		task.wait(0.1)
+	end
 	local data = loadData(player, key)
 	if not player.Parent then
 		-- Left while loading. Release the lock we may have taken.
@@ -293,7 +315,7 @@ local function onPlayerAdded(player: Player)
 	loadedEvent:Fire(player, profile)
 end
 
-local function onPlayerRemoving(player: Player)
+function onPlayerRemoving(player: Player)
 	local profile = profiles[player]
 	if not profile then
 		return
