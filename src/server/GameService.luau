@@ -17,6 +17,7 @@
 ]]
 
 local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Balance = require(ReplicatedStorage.Shared.Balance)
@@ -168,11 +169,10 @@ local function startSession(session: Session)
 	if not PlayerData.isSaving() then
 		-- Only happens in Studio: tell the tester why nothing will be kept.
 		task.delay(3, function()
-			Notify:FireClient(
-				session.player,
-				"Message",
-				"Progress is NOT saving in Studio. Turn on Game Settings > Security > Enable Studio Access to API Services."
-			)
+			local text = if RunService:IsStudio()
+				then "Progress is NOT saving in Studio. Turn on Game Settings > Security > Enable Studio Access to API Services."
+				else "Progress is NOT saving: " .. PlayerData.lastError
+			Notify:FireClient(session.player, "Message", text)
 		end)
 	end
 end
@@ -427,6 +427,11 @@ end
 
 function GameService.start()
 	PlayerData.Loaded:Connect(onProfileLoaded)
+	PlayerData.SaveFailed:Connect(function(player: Player, message: string)
+		if player.Parent then
+			Notify:FireClient(player, "Message", "Saving failed: " .. string.sub(message, 1, 120))
+		end
+	end)
 
 	ClientReady.OnServerEvent:Connect(function(player: Player)
 		player:SetAttribute("ClientReady", true)

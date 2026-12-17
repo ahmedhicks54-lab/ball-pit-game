@@ -54,6 +54,10 @@ local inFlight = 0
 local savingEnabled = true
 local store: GlobalDataStore? = nil
 
+local saveFailedEvent = Instance.new("BindableEvent")
+PlayerData.SaveFailed = saveFailedEvent.Event -- fires (player, message)
+PlayerData.lastError = "" :: string
+
 local loadedEvent = Instance.new("BindableEvent")
 PlayerData.Loaded = loadedEvent.Event -- fires (player, profile)
 
@@ -138,6 +142,7 @@ do
 		store = result
 	else
 		savingEnabled = false
+		PlayerData.lastError = tostring(result)
 		warn("[PlayerData] DataStores unavailable, progress will NOT be saved:", result)
 	end
 end
@@ -221,6 +226,8 @@ local function writeData(profile: Profile, release: boolean): boolean
 	end)
 	if not ok then
 		warn("[PlayerData] Giving up saving", profile.key, err)
+		PlayerData.lastError = tostring(err)
+		saveFailedEvent:Fire(profile.player, tostring(err))
 	end
 	return ok
 end
