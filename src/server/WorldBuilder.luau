@@ -39,6 +39,8 @@ local COLORS = {
 	belt = Color3.fromRGB(26, 26, 30),
 	rail = Color3.fromRGB(190, 192, 198),
 	gold = Color3.fromRGB(255, 200, 40),
+	goldDeep = Color3.fromRGB(214, 150, 20),
+	goldLight = Color3.fromRGB(255, 232, 120),
 }
 
 local function makePart(props: { [string]: any }): Part
@@ -201,6 +203,9 @@ local CUSHION_SATURATION = 0.85
 local CUSHION_VALUE = 0.55
 
 local function cushionColors(level: number): (Color3, Color3, Color3)
+	if level == Balance.GOLDEN_LEVEL then
+		return COLORS.goldDeep, COLORS.gold, Color3.fromRGB(120, 84, 20)
+	end
 	local info = Balance.Levels[level]
 	local hue = ((if info then info.hue else 0) + CUSHION_HUE_SHIFT) % 1
 	return Color3.fromHSV(hue, CUSHION_SATURATION, CUSHION_VALUE),
@@ -403,7 +408,9 @@ local function buildDeposit(segment: Layout.Segment, level: Balance.LevelInfo, m
 	padText.Font = Enum.Font.GothamBlack
 	padText.TextScaled = true
 	padText.TextColor3 = Color3.new(1, 1, 1)
-	padText.Text = `DEPOSIT  {Balance.formatMultiplier(level.multiplier)}`
+	padText.Text = if segment.level == Balance.GOLDEN_LEVEL
+		then `DEPOSIT  x{Balance.GOLDEN_DEPOSIT_BOOST} BEST LEVEL`
+		else `DEPOSIT  {Balance.formatMultiplier(level.multiplier)}`
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0.25, 0)
 	corner.Parent = padText
@@ -467,6 +474,96 @@ local function buildConveyor(segment: Layout.Segment, model: Instance, length: n
 	end
 end
 
+-- A golden door in the lobby wall of every level after the first. It leads
+-- to the Infinite Golden Ball Pit (GoldenPit handles the prompt).
+local function buildGoldenDoor(segment: Layout.Segment, model: Instance)
+	local x = segment.startX + 12
+	local wallZ = Layout.FLOOR_MAX_Z
+	local door = Instance.new("Model")
+	door.Name = "GoldenDoor"
+	local width, height = 5, 9
+	-- Frame
+	for _, spec in {
+		{ Vector3.new(0.8, height + 0.8, 0.9), Vector3.new(-(width / 2 + 0.4), (height + 0.8) / 2, 0) },
+		{ Vector3.new(0.8, height + 0.8, 0.9), Vector3.new(width / 2 + 0.4, (height + 0.8) / 2, 0) },
+		{ Vector3.new(width + 1.6, 0.8, 0.9), Vector3.new(0, height + 0.4, 0) },
+	} do
+		makePart({
+			Name = "DoorFrame",
+			Size = spec[1],
+			Position = Vector3.new(x, 0, wallZ - 0.45) + spec[2],
+			Color = COLORS.goldDeep,
+			Material = M.Foil,
+			Parent = door,
+		})
+	end
+	local panel = makePart({
+		Name = "DoorPanel",
+		Size = Vector3.new(width, height, 0.4),
+		Position = Vector3.new(x, height / 2, wallZ - 0.2),
+		Color = COLORS.gold,
+		Material = M.Foil,
+		Reflectance = 0.25,
+		Parent = door,
+	})
+	-- Raised panels and a glowing handle.
+	for _, dy in { -2.2, 2.2 } do
+		makeDecor({
+			Name = "DoorInset",
+			Size = Vector3.new(width - 1.4, 3.2, 0.12),
+			Position = Vector3.new(x, height / 2 + dy, wallZ - 0.45),
+			Color = COLORS.goldLight,
+			Material = M.Foil,
+			Parent = door,
+		})
+	end
+	makeDecor({
+		Name = "Handle",
+		Shape = Enum.PartType.Ball,
+		Size = Vector3.one * 0.6,
+		Position = Vector3.new(x + width / 2 - 0.8, height / 2, wallZ - 0.6),
+		Color = COLORS.goldLight,
+		Material = M.Neon,
+		Parent = door,
+	})
+	local light = Instance.new("PointLight")
+	light.Color = COLORS.gold
+	light.Range = 12
+	light.Brightness = 1.5
+	light.Parent = panel
+	-- Sign over the door
+	local sign = makePart({
+		Name = "GoldenSign",
+		Size = Vector3.new(15, 2.4, 0.3),
+		Position = Vector3.new(x, height + 2.4, wallZ - 0.3),
+		Color = COLORS.black,
+		Parent = door,
+	})
+	addSurfaceText(sign, Enum.NormalId.Front, "INFINITE GOLDEN BALL PIT", COLORS.gold)
+	makeDecor({
+		Name = "SignTrim",
+		Size = Vector3.new(15.4, 2.8, 0.2),
+		Position = Vector3.new(x, height + 2.4, wallZ - 0.1),
+		Color = COLORS.gold,
+		Material = M.Neon,
+		Parent = door,
+	})
+	local sparkles = Instance.new("Sparkles")
+	sparkles.SparkleColor = COLORS.gold
+	sparkles.Parent = panel
+
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "GoldenDoorPrompt"
+	prompt.ActionText = "Enter"
+	prompt.ObjectText = "Infinite Golden Ball Pit"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 10
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = panel
+	panel:SetAttribute("Level", segment.level)
+	door.Parent = model
+end
+
 local function buildSegment(segment: Layout.Segment, parent: Instance)
 	local level = Balance.Levels[segment.level]
 	local model = Instance.new("Model")
@@ -505,6 +602,9 @@ local function buildSegment(segment: Layout.Segment, parent: Instance)
 	buildCushion(segment, model)
 	buildShop(segment, model)
 	buildDeposit(segment, level, model)
+	if segment.level >= 2 then
+		buildGoldenDoor(segment, model)
+	end
 
 	-- Level sign hanging high over the lobby, readable from both directions.
 	makeSign(
@@ -575,6 +675,124 @@ local function buildFinale(parent: Instance)
 	model.Parent = parent
 end
 
+-- The Infinite Golden Ball Pit: one big golden hall with a huge pit, its own
+-- shop and deposit pad and a door back. Its golden pipes and balls are made
+-- on each client (WorldView / BallManager), like the other pits.
+local function buildGoldenRoom(parent: Instance)
+	local segment = Layout.Golden
+	local model = Instance.new("Model")
+	model.Name = "GoldenRoom"
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Persistent
+	local startX, endX = segment.startX, segment.endX
+	local length = endX - startX
+	local centerX = (startX + endX) / 2
+	local halfZ = Layout.GOLDEN_ROOM_HALF_Z
+	local h = Layout.GOLDEN_ROOM_HEIGHT
+
+	makePart({
+		Name = "Floor",
+		Size = Vector3.new(length, 1, halfZ * 2),
+		Position = Vector3.new(centerX, -0.5, 0),
+		Color = Color3.fromRGB(245, 236, 210),
+		Material = M.Marble,
+		Parent = model,
+	})
+	-- Gold walls with marble panels, four sides.
+	local walls = {
+		{ size = Vector3.new(length + 2, h, 1), pos = Vector3.new(centerX, h / 2, -halfZ - 0.5) },
+		{ size = Vector3.new(length + 2, h, 1), pos = Vector3.new(centerX, h / 2, halfZ + 0.5) },
+		{ size = Vector3.new(1, h, halfZ * 2), pos = Vector3.new(startX - 0.5, h / 2, 0) },
+		{ size = Vector3.new(1, h, halfZ * 2), pos = Vector3.new(endX + 0.5, h / 2, 0) },
+	}
+	for _, wall in walls do
+		makePart({ Name = "Wall", Size = wall.size, Position = wall.pos, Color = Color3.fromRGB(250, 244, 226), Material = M.Marble, Parent = model })
+	end
+	-- Gold baseboard and crown on the long walls.
+	for _, side in { -1, 1 } do
+		for _, y in { 0.75, h - 0.75 } do
+			makeDecor({
+				Name = "GoldTrim",
+				Size = Vector3.new(length, 1.5, 0.4),
+				Position = Vector3.new(centerX, y, side * (halfZ - 0.2)),
+				Color = COLORS.gold,
+				Material = M.Foil,
+				Parent = model,
+			})
+		end
+		-- Gold pillars along the walls.
+		for px = startX + 4, endX - 2, 12 do
+			makePart({
+				Name = "GoldPillar",
+				Size = Vector3.new(2.4, h, 1.6),
+				Position = Vector3.new(px, h / 2, side * (halfZ - 0.8)),
+				Color = COLORS.goldDeep,
+				Material = M.Foil,
+				Parent = model,
+			})
+		end
+	end
+	makePart({
+		Name = "Ceiling",
+		Size = Vector3.new(length + 2, 1, halfZ * 2 + 2),
+		Position = Vector3.new(centerX, h + 0.5, 0),
+		Color = Color3.fromRGB(255, 246, 220),
+		Material = M.Plaster,
+		Parent = model,
+	})
+	for _, z in { -halfZ * 0.6, 0, halfZ * 0.6 } do
+		local strip = makeDecor({
+			Name = "LightStrip",
+			Size = Vector3.new(length - 6, 0.3, 1.6),
+			Position = Vector3.new(centerX, h - 0.15, z),
+			Color = COLORS.goldLight,
+			Material = M.Neon,
+			CastShadow = false,
+			Parent = model,
+		})
+		local light = Instance.new("SurfaceLight")
+		light.Face = Enum.NormalId.Bottom
+		light.Color = COLORS.goldLight
+		light.Range = 40
+		light.Brightness = 1.2
+		light.Parent = strip
+	end
+
+	buildCushion(segment, model)
+	buildShop(segment, model)
+	buildDeposit(segment, Balance.Levels[Balance.GOLDEN_LEVEL], model)
+
+	-- Big sign on the far wall.
+	local sign = makePart({
+		Name = "GoldenSign",
+		Size = Vector3.new(0.4, 6, 40),
+		Position = Vector3.new(endX - 0.2, h - 12, 0),
+		Color = COLORS.black,
+		Parent = model,
+	})
+	addSurfaceText(sign, Enum.NormalId.Left, "INFINITE GOLDEN BALL PIT", COLORS.gold)
+
+	-- The way back.
+	local exit = makePart({
+		Name = "ExitDoor",
+		Size = Vector3.new(0.4, 9, 5),
+		Position = Vector3.new(startX + 0.2, 4.5, 0),
+		Color = COLORS.gold,
+		Material = M.Foil,
+		Parent = model,
+	})
+	addSurfaceText(exit, Enum.NormalId.Right, "EXIT", COLORS.black)
+	local prompt = Instance.new("ProximityPrompt")
+	prompt.Name = "GoldenExitPrompt"
+	prompt.ActionText = "Go back"
+	prompt.ObjectText = "Back to your level"
+	prompt.HoldDuration = 0
+	prompt.MaxActivationDistance = 10
+	prompt.RequiresLineOfSight = false
+	prompt.Parent = exit
+
+	model.Parent = parent
+end
+
 local function setupLighting()
 	-- Indoors: the ceiling blocks the sun, so the hall is lit by ambient
 	-- light, the glowing light strips and a little bloom.
@@ -615,10 +833,11 @@ function WorldBuilder.build(): Folder
 	local world = Instance.new("Folder")
 	world.Name = "World"
 
-	for _, segment in Layout.Segments do
-		buildSegment(segment, world)
+	for index = 1, Balance.LEVEL_COUNT do
+		buildSegment(Layout.Segments[index], world)
 	end
 	buildFinale(world)
+	buildGoldenRoom(world)
 
 	-- Back wall at the very start
 	local floorWidth = Layout.FLOOR_MAX_Z - Layout.FLOOR_MIN_Z

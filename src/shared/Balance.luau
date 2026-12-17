@@ -12,14 +12,18 @@
 	level's pit pays. That keeps prices, pit sizes and multipliers locked
 	together: change any knob and every price follows.
 
-	In each level you are meant to buy two bag upgrades and one vacuum upgrade,
-	costing 20% + 35% (bags) and 35% (vacuum) of that level's clear payout. That
-	is 90% in total, so the next upgrade is always in reach while you clear the
-	pit, and a little is left over.
+	Pacing is set in seconds. Each level is meant to take LEVEL_SECONDS_FIRST
+	(level 1) rising to LEVEL_SECONDS_LAST (level 100). To open a level's red
+	wall you vacuum that level's "goal" of balls; the pit refills as you go,
+	so later levels take a few refills. The goal is worked out from how fast
+	you vacuum with the gear you should own by then.
 
-	Vacuums and bags are generated tiers (one vacuum and two bags per level).
-	They improve a few percent per tier, a little faster than pits grow, so you
-	slowly get quicker. Run tools/BalanceReport.luau to see the full table.
+	Each level opens one vacuum and one bag. Each costs UPGRADE_SHARE of what
+	you earn in that level, so by the time the wall opens you can afford both.
+	The first few upgrades are big jumps (EARLY_BONUS) to hook new players;
+	after that every tier is still a clear step up. Vacuums also add a coin
+	boost, so every new vacuum makes each ball worth more.
+	Run tools/BalanceReport.luau to see the full table.
 
 	This module is pure Luau (no Roblox APIs), so it can be run outside Studio.
 ]]
@@ -42,10 +46,21 @@ Balance.MULTIPLIER_GROWTH = 1.15 -- each deposit pad pays about this many times 
 Balance.UPGRADE_COUNT = 100
 Balance.UPGRADE_LEAD = 2
 -- Price = this share of the clear payout of the level that unlocks it.
-Balance.VACUUM_PRICE_SHARE = 0.35
-Balance.BAG_PRICE_SHARE = 0.55
+-- Each upgrade costs this share of what a level earns (two per level).
+Balance.UPGRADE_SHARE = 0.45
 -- Tier 2 shares level 1 with tier 3, so it costs less.
 Balance.FIRST_UPGRADE_DISCOUNT = 0.45
+
+-- Pacing (seconds of play). Level 1 takes about 2.5 minutes, level 100 about 8.
+Balance.LEVEL_SECONDS_FIRST = 150
+Balance.LEVEL_SECONDS_LAST = 480
+-- Rough seconds for one walk to the deposit pad and back, used for pacing only.
+Balance.TRIP_SECONDS = 10
+
+-- The first upgrades jump much more than later ones: extra growth that
+-- fades over about EARLY_TIERS tiers.
+Balance.EARLY_BONUS = 0.30
+Balance.EARLY_TIERS = 6
 
 -- Physical ball size (studs). A Roblox character is about 5 studs tall.
 Balance.BALL_DIAMETER = 0.6
@@ -64,6 +79,9 @@ Balance.VACUUM_START_RANGE = 8 -- studs; balls closer than this get pulled
 Balance.VACUUM_MAX_RANGE = 20 -- range at the last tier
 Balance.VACUUM_START_PULL_SPEED = 22 -- studs/second balls fly toward you
 Balance.VACUUM_MAX_PULL_SPEED = 50
+-- Coin boost: every ball you deposit is worth this many times more.
+Balance.VACUUM_BOOST_GROWTH = 1.06 -- per tier (plus the early bonus)
+Balance.VACUUM_BOOST_EARLY = 0.25
 
 -- Each vacuum is named after its colour, and its glowing wires are that
 -- colour: "Crimson Vacuum" has red wires, "Cobalt Vacuum" blue ones. After
@@ -98,7 +116,7 @@ Balance.VACUUM_RANKS = { "", "Turbo", "Hyper", "Mega", "Ultra" }
 
 -- Bag tier 1 is what you start with.
 Balance.BAG_START_CAPACITY = 125
-Balance.BAG_GROWTH = 1.024 -- per tier
+Balance.BAG_GROWTH = 1.045 -- per tier (plus the early bonus)
 -- Every bag is a "<size> Vacuum Bag". The sizes are spread evenly over
 -- the tiers with I, II, III ... inside each size, ending on Titanic.
 Balance.BAG_SIZES = {
@@ -135,6 +153,7 @@ export type LevelInfo = {
 	pitSize: number,
 	multiplier: number,
 	clearPayout: number,
+	goal: number, -- balls to vacuum here to open the red wall
 	hue: number, -- 0..1, the colour of this level's balls
 }
 
@@ -146,6 +165,7 @@ export type VacuumInfo = {
 	suckRate: number,
 	range: number,
 	pullSpeed: number,
+	coinBoost: number, -- deposits are worth this many times more
 	colorIndex: number, -- index into VACUUM_COLORS: the wire colour
 	rank: number, -- index into VACUUM_RANKS: body and shape fanciness
 }
@@ -212,6 +232,36 @@ end
 
 local GOLDEN = 0.618033988749895
 
+local function earlyBonus(tier: number, bonus: number): number
+	return bonus * math.exp(-(tier - 2) / Balance.EARLY_TIERS)
+end
+
+-- Raw (unrounded) stats per tier, used for both the tables and pacing.
+local upgradeCount = Balance.UPGRADE_COUNT
+local rawCapacity = { Balance.BAG_START_CAPACITY }
+local rawBoost = { 1 }
+local rawSuck = { Balance.VACUUM_START_SUCK_RATE }
+for tier = 2, upgradeCount do
+	rawCapacity[tier] = rawCapacity[tier - 1] * (Balance.BAG_GROWTH + earlyBonus(tier, Balance.EARLY_BONUS))
+	rawBoost[tier] = rawBoost[tier - 1] * (Balance.VACUUM_BOOST_GROWTH + earlyBonus(tier, Balance.VACUUM_BOOST_EARLY))
+	rawSuck[tier] = Balance.VACUUM_START_SUCK_RATE * Balance.VACUUM_SUCK_GROWTH ^ (tier - 1)
+end
+
+-- Balls per second you bring home with vacuum tier v and bag tier b.
+local function throughput(v: number, b: number): number
+	local capacity = rawCapacity[b]
+	return capacity / (capacity / rawSuck[v] + Balance.TRIP_SECONDS)
+end
+
+local function levelSeconds(level: number): number
+	local t = (level - 1) / (Balance.LEVEL_COUNT - 1)
+	return Balance.LEVEL_SECONDS_FIRST + (Balance.LEVEL_SECONDS_LAST - Balance.LEVEL_SECONDS_FIRST) * t
+end
+
+local function nice(value: number): number
+	return if value < 100 then roundTo5(value) else twoFigures(value)
+end
+
 Balance.Levels = {} :: { LevelInfo }
 for index = 1, Balance.LEVEL_COUNT do
 	local pitSize = Balance.FIRST_PIT_SIZE + Balance.PIT_GROWTH_PER_LEVEL * (index - 1)
@@ -219,33 +269,60 @@ for index = 1, Balance.LEVEL_COUNT do
 	if multiplier >= 10 then
 		multiplier = math.floor(multiplier + 0.5)
 	end
+	-- While here you should own about tier index + 1 of each.
+	local gear = math.min(upgradeCount, index + 1)
+	local goal = math.max(pitSize, nice(levelSeconds(index) * throughput(gear, gear)))
 	table.insert(Balance.Levels, {
 		index = index,
 		pitSize = pitSize,
 		multiplier = multiplier,
 		clearPayout = pitSize * multiplier * Balance.BALL_VALUE,
+		goal = goal,
 		hue = ((index - 1) * GOLDEN) % 1,
 	})
 end
 
-local function payoutOf(level: number): number
-	return Balance.Levels[math.clamp(level, 1, Balance.LEVEL_COUNT)].clearPayout
-end
+-- The Infinite Golden Ball Pit: a Robux-only bonus room (see Monetization).
+-- It is "level" GOLDEN_LEVEL so the ball and pit code can treat it like any
+-- other pit. Its deposit pad pays GOLDEN_DEPOSIT_BOOST times your best
+-- level's multiplier, and its pit refills almost at once.
+Balance.GOLDEN_LEVEL = Balance.LEVEL_COUNT + 1
+Balance.GOLDEN_PIT_SIZE = 6000
+Balance.GOLDEN_DEPOSIT_BOOST = 3
+Balance.GOLDEN_REFILL_DELAY = 0.4
+Balance.Levels[Balance.GOLDEN_LEVEL] = {
+	index = Balance.GOLDEN_LEVEL,
+	pitSize = Balance.GOLDEN_PIT_SIZE,
+	multiplier = Balance.GOLDEN_DEPOSIT_BOOST,
+	clearPayout = 0,
+	goal = math.huge,
+	hue = 0.12,
+}
 
 local function requiredLevelOf(tier: number): number
 	return math.clamp(tier - Balance.UPGRADE_LEAD, 1, Balance.LEVEL_COUNT)
 end
 Balance.requiredLevelOf = requiredLevelOf
 
-local function upgradePrice(tier: number, share: number): number
+-- Price = a share of what one level earns with the gear you have just before
+-- this tier (coins per second x the level's seconds).
+local function upgradePrice(tier: number): number
 	if tier <= 1 then
 		return 0
 	end
+	local level = requiredLevelOf(tier)
+	local income = throughput(tier - 1, tier - 1) * Balance.Levels[level].multiplier * rawBoost[tier - 1]
 	local discount = if tier == 2 then Balance.FIRST_UPGRADE_DISCOUNT else 1
-	return nicePrice(payoutOf(requiredLevelOf(tier)) * share * discount)
+	return nicePrice(Balance.UPGRADE_SHARE * levelSeconds(level) * income * discount)
 end
 
-local upgradeCount = Balance.UPGRADE_COUNT
+local function niceBoost(value: number): number
+	if value < 10 then
+		return math.floor(value * 100 + 0.5) / 100
+	end
+	return twoFigures(value)
+end
+
 Balance.Vacuums = {} :: { VacuumInfo }
 for tier = 1, upgradeCount do
 	local t = (tier - 1) / (upgradeCount - 1)
@@ -253,14 +330,15 @@ for tier = 1, upgradeCount do
 	table.insert(Balance.Vacuums, {
 		tier = tier,
 		name = vacuumName(tier),
-		price = upgradePrice(tier, Balance.VACUUM_PRICE_SHARE),
+		price = upgradePrice(tier),
 		requiredLevel = requiredLevelOf(tier),
-		suckRate = math.floor(Balance.VACUUM_START_SUCK_RATE * Balance.VACUUM_SUCK_GROWTH ^ (tier - 1) + 0.5),
+		suckRate = math.floor(rawSuck[tier] + 0.5),
 		range = math.floor(
 			(Balance.VACUUM_START_RANGE + (Balance.VACUUM_MAX_RANGE - Balance.VACUUM_START_RANGE) * t) * 10 + 0.5
 		) / 10,
 		pullSpeed = Balance.VACUUM_START_PULL_SPEED
 			+ (Balance.VACUUM_MAX_PULL_SPEED - Balance.VACUUM_START_PULL_SPEED) * t,
+		coinBoost = niceBoost(rawBoost[tier]),
 		colorIndex = colorIndex,
 		rank = rank,
 	})
@@ -271,9 +349,9 @@ for tier = 1, upgradeCount do
 	table.insert(Balance.Bags, {
 		tier = tier,
 		name = bagName(tier, upgradeCount),
-		price = upgradePrice(tier, Balance.BAG_PRICE_SHARE),
+		price = upgradePrice(tier),
 		requiredLevel = requiredLevelOf(tier),
-		capacity = roundTo5(Balance.BAG_START_CAPACITY * Balance.BAG_GROWTH ^ (tier - 1)),
+		capacity = nice(rawCapacity[tier]),
 	})
 end
 
@@ -289,6 +367,7 @@ Balance.HEAVENLY_VACUUM = (function(): VacuumInfo
 		suckRate = top.suckRate * 2,
 		range = top.range + 6,
 		pullSpeed = top.pullSpeed * 1.3,
+		coinBoost = top.coinBoost * 2,
 		colorIndex = top.colorIndex,
 		rank = top.rank,
 	}

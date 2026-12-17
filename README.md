@@ -85,25 +85,38 @@ The side menu has two items you can sell as game passes:
 - **HEAVENLY VACUUM**: the top vacuum model in gold, with twice the top
   vacuum's suck rate and more reach.
 - **INFINITE BAG**: the biggest bag model in gold, and it never fills up.
+- **INFINITE GOLDEN BALL PIT**: a golden door in every level after level 1
+  leads to a huge golden room with golden pipes that never stop pouring, its
+  own shop and a deposit pad that pays 3x your best level's multiplier.
 
 To put them on sale:
 
 1. Publish the game (File > Publish to Roblox).
 2. On create.roblox.com, open the experience, then Monetization > Passes >
-   Create a Pass. Make one called "Heavenly Vacuum" and one called
-   "Infinite Bag", set each one On Sale and pick a price.
+   Create a Pass. Make "Heavenly Vacuum", "Infinite Bag" and
+   "Infinite Golden Ball Pit", set each one On Sale and pick a price.
 3. Copy each pass's ID (the number in its page URL) into
-   `src/shared/Monetization.luau` (`HEAVENLY_VACUUM_PASS_ID` and
-   `INFINITE_BAG_PASS_ID`).
+   `src/shared/Monetization.luau` (`HEAVENLY_VACUUM_PASS_ID`,
+   `INFINITE_BAG_PASS_ID` and `GOLDEN_PIT_PASS_ID`).
 
 Until an ID is filled in, that button says "Coming soon". To try both items
 in Studio without buying, set `STUDIO_GIVE_ALL = true` in the same file
 (remember to set it back).
 
+## Play-testing perks (only you)
+
+`src/server/Testing.luau`: in Studio, or as the game's owner in a live
+server, you are topped up to 1,000,000 coins each time you join and own all
+three creator items. Nobody else gets this. Turn it off before launch
+(`OWNER_COINS = 0`, `TESTER_GETS_PASSES = false`).
+
+Saving in Studio needs the game published and Game Settings > Security >
+"Enable Studio Access to API Services" switched on.
+
 ## Sounds
 
-No sounds are included yet. `src/shared/Sounds.luau` has a slot for each one,
-and `sounds/README.md` lists what to look for and how to add them.
+Every sound uses a free Roblox Creator Store sound. Change them in
+`src/shared/Sounds.luau` (`Sounds.Ids`; loudness in `Sounds.Volumes`).
 
 ## Project layout
 
@@ -121,6 +134,9 @@ src/server/              ServerScriptService.Server
   GameService.luau       The rules: collecting, depositing, buying, unlocking
   PlayerData.luau        Saving and loading
   VacuumTool.luau        Gives everyone the vacuum tool
+  Passes.luau            Creator items (game passes)
+  GoldenPit.luau         Golden doors and the golden room
+  Testing.luau           Play-test perks for you only
 src/client/              StarterPlayerScripts.Client
   init.client.luau       Starts everything
   BallManager.luau       Spawns and tracks the balls

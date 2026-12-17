@@ -255,7 +255,11 @@ end
 local function nearestLevel(root: BasePart): number
 	local state = ClientState.state
 	local unlocked = if state then state.unlockedLevel else 1
-	return math.clamp(Layout.levelAtX(root.Position.X), 1, unlocked)
+	local here = Layout.levelAtX(root.Position.X)
+	if here == Balance.GOLDEN_LEVEL then
+		return here -- the golden room has its own shop and deposit pad
+	end
+	return math.clamp(here, 1, unlocked)
 end
 
 local function teleport(target: CFrame)

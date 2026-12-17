@@ -24,6 +24,9 @@ local Layout = require(ReplicatedStorage.Shared.Layout)
 local Types = require(ReplicatedStorage.Shared.Types)
 local Monetization = require(ReplicatedStorage.Shared.Monetization)
 local PlayerData = require(script.Parent.PlayerData)
+local Testing = require(script.Parent.Testing)
+
+local GOLDEN = Balance.GOLDEN_LEVEL
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local ClientReady = Remotes:WaitForChild("ClientReady") :: RemoteEvent
@@ -69,6 +72,18 @@ end
 
 local function hasInfinite(session: Session): boolean
 	return session.player:GetAttribute(Monetization.INFINITE_ATTRIBUTE) == true
+end
+
+local function hasGolden(session: Session): boolean
+	return session.player:GetAttribute(Monetization.GOLDEN_ATTRIBUTE) == true
+end
+
+-- Levels whose pit you may vacuum and whose deposit pad you may use.
+local function canUseLevel(session: Session, level: number): boolean
+	if level == GOLDEN then
+		return hasGolden(session)
+	end
+	return level >= 1 and level <= session.profile.data.unlockedLevel
 end
 
 local function bagCapacity(session: Session): number
@@ -124,21 +139,18 @@ local function newPit(spawnCount: number, generation: number): PitState
 	return { generation = generation, spawnCount = spawnCount, collected = {}, collectedCount = 0, emptied = false }
 end
 
--- Number of balls vacuumed from the frontier pit, as stored in the save.
-local function frontierPitSize(data: Types.SaveData): number
-	return Balance.Levels[data.unlockedLevel].pitSize
-end
-
 local function setupPits(session: Session)
 	local data = session.profile.data
 	for level = 1, data.unlockedLevel do
 		local pitSize = Balance.Levels[level].pitSize
 		if level == data.unlockedLevel and not data.completed then
-			session.pits[level] = newPit(pitSize - data.frontierCollected, 1)
+			-- The frontier pit may have been refilled a few times already.
+			session.pits[level] = newPit(pitSize - data.frontierCollected % pitSize, 1)
 		else
 			session.pits[level] = newPit(pitSize, 1)
 		end
 	end
+	session.pits[GOLDEN] = newPit(Balance.GOLDEN_PIT_SIZE, 1)
 end
 
 local function startSession(session: Session)
@@ -150,6 +162,9 @@ local function startSession(session: Session)
 	for level = 1, session.profile.data.unlockedLevel do
 		sendPit(session, level, false)
 	end
+	if hasGolden(session) then
+		sendPit(session, GOLDEN, false)
+	end
 end
 
 local function refillPit(session: Session, level: number)
@@ -160,7 +175,8 @@ local function refillPit(session: Session, level: number)
 	Notify:FireClient(session.player, "Refill", level)
 end
 
-local function onPitEmptied(session: Session, level: number)
+-- You have vacuumed the frontier level's goal: open its red wall.
+local function advanceLevel(session: Session, level: number)
 	local data = session.profile.data
 	if level == data.unlockedLevel and not data.completed then
 		if level < Balance.LEVEL_COUNT then
@@ -176,8 +192,12 @@ local function onPitEmptied(session: Session, level: number)
 		end
 		task.spawn(PlayerData.save, session.profile, false)
 	end
-	-- Pits you have moved past refill from the pipes.
-	task.delay(1.5, function()
+end
+
+-- Every pit refills from its pipes when it is empty.
+local function onPitEmptied(session: Session, level: number)
+	local delay = if level == GOLDEN then Balance.GOLDEN_REFILL_DELAY else 1.5
+	task.delay(delay, function()
 		if sessions[session.player] == session then
 			refillPit(session, level)
 			sendPlayerState(session)
@@ -226,7 +246,7 @@ local function onCollect(player: Player, seq: any, level: any, generation: any, 
 	local data = session.profile.data
 	local pit = session.pits[level]
 	local rejected = {}
-	if level % 1 ~= 0 or level < 1 or level > data.unlockedLevel or not pit or pit.generation ~= generation then
+	if level % 1 ~= 0 or not canUseLevel(session, level) or not pit or pit.generation ~= generation then
 		-- Old generation (e.g. right after a refill): the client already
 		-- replaced those balls, so nothing to send back.
 		sendPlayerState(session)
@@ -236,6 +256,7 @@ local function onCollect(player: Player, seq: any, level: any, generation: any, 
 	local nearPit = isNearPit(session, level)
 	local capacity = bagCapacity(session)
 	local bagWasFull = false
+	local added = 0
 	for _, id in ids do
 		local valid = typeof(id) == "number" and id % 1 == 0 and id >= 1 and id <= pit.spawnCount
 		if valid and not pit.collected[id] then
@@ -243,6 +264,7 @@ local function onCollect(player: Player, seq: any, level: any, generation: any, 
 				pit.collected[id] = true
 				pit.collectedCount += 1
 				data.bag += 1
+				added += 1
 			else
 				bagWasFull = bagWasFull or data.bag >= capacity
 				table.insert(rejected, id)
@@ -251,9 +273,11 @@ local function onCollect(player: Player, seq: any, level: any, generation: any, 
 	end
 
 	local isFrontier = level == data.unlockedLevel and not data.completed
-	if isFrontier then
-		local pitSize = frontierPitSize(data)
-		data.frontierCollected = pitSize - (pit.spawnCount - pit.collectedCount)
+	if isFrontier and added > 0 then
+		data.frontierCollected += added
+		if data.frontierCollected >= Balance.Levels[level].goal then
+			advanceLevel(session, level)
+		end
 	end
 
 	if #rejected > 0 then
@@ -337,8 +361,12 @@ local function checkDeposits()
 		end
 		local level = Layout.levelAtX(position.X)
 		local segment = Layout.Segments[level]
-		if level <= data.unlockedLevel and Layout.isOnDeposit(segment, position.X, position.Z) then
-			local amount = data.bag * Balance.BALL_VALUE * Balance.Levels[level].multiplier
+		if canUseLevel(session, level) and Layout.isOnDeposit(segment, position.X, position.Z) then
+			-- The golden pad pays a few times your best level's multiplier.
+			local multiplier = if level == GOLDEN
+				then Balance.Levels[data.unlockedLevel].multiplier * Balance.GOLDEN_DEPOSIT_BOOST
+				else Balance.Levels[level].multiplier
+			local amount = math.floor(data.bag * Balance.BALL_VALUE * multiplier * vacuumOf(session).coinBoost)
 			local balls = data.bag
 			data.coins += amount
 			data.bag = 0
@@ -362,6 +390,10 @@ local function onProfileLoaded(player: Player, profile: PlayerData.Profile)
 	}
 	setupPits(session)
 	sessions[player] = session
+	-- Play-test perk for you only (see Testing).
+	if Testing.OWNER_COINS > 0 and Testing.isTester(player) and profile.data.coins < Testing.OWNER_COINS then
+		profile.data.coins = Testing.OWNER_COINS
+	end
 	-- Owning or buying a creator item changes your stats right away.
 	for _, attribute in { Monetization.HEAVENLY_ATTRIBUTE, Monetization.INFINITE_ATTRIBUTE } do
 		player:GetAttributeChangedSignal(attribute):Connect(function()
@@ -370,6 +402,11 @@ local function onProfileLoaded(player: Player, profile: PlayerData.Profile)
 			end
 		end)
 	end
+	player:GetAttributeChangedSignal(Monetization.GOLDEN_ATTRIBUTE):Connect(function()
+		if sessions[player] == session and session.started and hasGolden(session) then
+			sendPit(session, GOLDEN, false)
+		end
+	end)
 	if player:GetAttribute("ClientReady") then
 		session.clientReady = true
 		startSession(session)

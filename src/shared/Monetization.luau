@@ -18,6 +18,7 @@ local Monetization = {}
 
 Monetization.HEAVENLY_VACUUM_PASS_ID = 0 -- TODO: paste the Heavenly Vacuum game pass ID
 Monetization.INFINITE_BAG_PASS_ID = 0 -- TODO: paste the Infinite Bag game pass ID
+Monetization.GOLDEN_PIT_PASS_ID = 0 -- TODO: paste the Infinite Golden Ball Pit game pass ID
 
 -- In Studio only: set true to try both items without buying them.
 Monetization.STUDIO_GIVE_ALL = false
@@ -25,5 +26,6 @@ Monetization.STUDIO_GIVE_ALL = false
 -- Player attributes the server sets when you own an item.
 Monetization.HEAVENLY_ATTRIBUTE = "HeavenlyVacuum"
 Monetization.INFINITE_ATTRIBUTE = "InfiniteBag"
+Monetization.GOLDEN_ATTRIBUTE = "GoldenPit"
 
 return Monetization

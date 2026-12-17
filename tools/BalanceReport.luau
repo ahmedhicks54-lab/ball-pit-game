@@ -29,39 +29,28 @@ local function row(...: string)
 end
 
 local f = Balance.formatNumber
-row(pad("level", 5), pad("balls", 6), pad("mult", 7), pad("payout", 8), pad("pit", 6), pad("vacuum (price)", 36), pad("bag cap", 8), pad("trips", 6), pad("time", 6), pad("spend", 7))
+row(pad("level", 5), pad("goal", 8), pad("mult", 7), pad("vacuum (price)", 40), pad("boost", 7), pad("bag cap", 8), pad("bag price", 10), pad("time", 6))
 local total = 0
-for _, level in Balance.Levels do
-	local i = level.index
-	-- Arriving at level i you own what level i - 1 unlocked.
-	local owned = math.max(1, i - 1 + Balance.UPGRADE_LEAD)
+for i = 1, Balance.LEVEL_COUNT do
+	local level = Balance.Levels[i]
+	-- While at level i you own about tier i + 1 of each.
+	local owned = math.min(Balance.UPGRADE_COUNT, i + 1)
 	local vacuum = Balance.getVacuum(owned)
 	local bag = Balance.getBag(owned)
-	local segment = Layout.Segments[i]
-	local trips = math.ceil(level.pitSize / bag.capacity)
-	local suckTime = level.pitSize / vacuum.suckRate
-	local oneWay = (segment.pitCenterX - segment.depositX) + 4
-	local levelTime = suckTime + trips * (2 * oneWay / WALK_SPEED + TRIP_OVERHEAD)
+	local thr = bag.capacity / (bag.capacity / vacuum.suckRate + Balance.TRIP_SECONDS)
+	local levelTime = level.goal / thr
 	total += levelTime
-	-- What level i unlocks (level 1 opens tiers 2 and 3).
-	local spend = Balance.getVacuum(owned + 1).price + Balance.getBag(owned + 1).price
-	if i == 1 then
-		spend += Balance.getVacuum(2).price + Balance.getBag(2).price
-	end
 	if showAll or SAMPLE[i] then
 		row(
 			pad(i, 5),
-			pad(level.pitSize, 6),
+			pad(f(level.goal), 8),
 			pad(Balance.formatMultiplier(level.multiplier), 7),
-			pad(f(level.clearPayout), 8),
-			pad(segment.pitLength .. "x" .. segment.pitHalfWidth * 2, 6),
-			pad(`{vacuum.name} {vacuum.suckRate}/s ({f(vacuum.price)})`, 36),
-			pad(bag.capacity, 8),
-			pad(trips, 6),
-			pad(string.format("%.1fm", levelTime / 60), 6),
-			pad(string.format("%.0f%%", spend / level.clearPayout * 100), 7)
+			pad(`{vacuum.name} {vacuum.suckRate}/s ({f(vacuum.price)})`, 40),
+			pad(Balance.formatMultiplier(vacuum.coinBoost), 7),
+			pad(f(bag.capacity), 8),
+			pad(f(bag.price), 10),
+			pad(string.format("%.1fm", levelTime / 60), 6)
 		)
 	end
 end
-print(string.format("\nTotal: about %.0f minutes (%.1f hours) to clear every pit once.", total / 60, total / 3600))
-print(`World length: {Layout.WORLD_END_X} studs.`)
+print(string.format("\nTotal: about %.1f hours to open every level.", total / 3600))

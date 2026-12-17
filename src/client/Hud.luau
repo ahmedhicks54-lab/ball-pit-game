@@ -173,6 +173,8 @@ local function onNotify(kind: string, a: any, b: any)
 	elseif kind == "GameComplete" then
 		Sounds.play("LevelComplete")
 		toast("You cleared every pit! Thanks for playing!", GOLD)
+	elseif kind == "Message" then
+		toast(tostring(a), GOLD)
 	elseif kind == "Refill" then
 		-- BallManager plays the refill sound near the pit.
 	end

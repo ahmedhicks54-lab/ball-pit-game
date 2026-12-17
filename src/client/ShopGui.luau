@@ -34,38 +34,31 @@ local function rgb(r: number, g: number, b: number): Color3
 	return Color3.fromRGB(r, g, b)
 end
 
--- Palette taken from the reference store window.
-local WOOD = rgb(132, 78, 40)
-local WOOD_DARK = rgb(74, 40, 18)
-local WOOD_INNER = rgb(104, 60, 30)
+-- One palette: deep navy panels with gold and bright blue, like the
+-- coin box and buttons on the side of the screen.
+-- (The WOOD names are kept from the first version; they are navy now.)
+local WOOD = rgb(34, 48, 104)
+local WOOD_DARK = rgb(12, 18, 46)
+local WOOD_INNER = rgb(22, 32, 76)
 local TITLE_TOP = rgb(255, 222, 70)
 local TITLE_BOTTOM = rgb(255, 168, 28)
-local PURPLE = rgb(186, 60, 235)
-local BLUE = rgb(40, 160, 245)
+local PURPLE = rgb(40, 120, 240) -- Vacuums tab
+local BLUE = rgb(20, 180, 235) -- Vacuum Bags tab
 local RED = rgb(230, 40, 40)
-local GREEN_HEADER = rgb(140, 225, 40)
-local PINK_HEADER = rgb(215, 45, 225)
-local BUY_GREEN = rgb(120, 225, 40)
+local GREEN_HEADER = rgb(255, 190, 30) -- "Your ..." header: gold
+local PINK_HEADER = rgb(40, 150, 250) -- "Next Upgrades" header: blue
+local BUY_GREEN = rgb(80, 210, 70)
 local BUY_ORANGE = rgb(255, 172, 30)
-local SLOT = rgb(42, 30, 24)
-local OWNED_GREY = rgb(52, 52, 56)
+local SLOT = rgb(12, 18, 44)
+local OWNED_GREY = rgb(46, 58, 96)
 
--- Card backgrounds, cycled like the reference: green, orange, purple,
--- rainbow.
+-- Card backgrounds: shades of blue, with gold for the last one shown.
 type CardStyle = { color: Color3, gradient: ColorSequence? }
 local CARD_STYLES: { CardStyle } = {
-	{ color = rgb(110, 200, 40) },
-	{ color = rgb(255, 160, 24) },
-	{ color = rgb(180, 40, 215) },
-	{
-		color = WHITE,
-		gradient = ColorSequence.new({
-			ColorSequenceKeypoint.new(0, rgb(60, 90, 255)),
-			ColorSequenceKeypoint.new(0.35, rgb(40, 210, 230)),
-			ColorSequenceKeypoint.new(0.7, rgb(120, 230, 60)),
-			ColorSequenceKeypoint.new(1, rgb(255, 200, 40)),
-		}),
-	},
+	{ color = WHITE, gradient = ColorSequence.new(rgb(70, 140, 255), rgb(30, 90, 220)) },
+	{ color = WHITE, gradient = ColorSequence.new(rgb(50, 175, 250), rgb(20, 120, 220)) },
+	{ color = WHITE, gradient = ColorSequence.new(rgb(90, 110, 255), rgb(50, 60, 210)) },
+	{ color = WHITE, gradient = ColorSequence.new(rgb(255, 215, 70), rgb(235, 150, 20)) },
 }
 
 local SHOP_LOOKAHEAD = 4 -- the next 3 you can open plus 1 locked one
@@ -337,18 +330,24 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 			Name = "Price",
 			AnchorPoint = Vector2.new(1, 1),
 			Position = UDim2.new(1, -8, 1, -8),
-			Size = UDim2.new(0.42, -40, 0, 28),
+			Size = UDim2.new(0.46, -40, 0, 28),
 			BackgroundColor3 = BUY_ORANGE,
 			Text = label,
-			TextXAlignment = if withCoin then Enum.TextXAlignment.Right else Enum.TextXAlignment.Center,
+			TextXAlignment = Enum.TextXAlignment.Center,
 			Parent = card,
 		})
 		if withCoin then
+			-- Keep the number clear of the coin (it used to hide the first
+			-- digits, so 1,400 looked like 400).
+			local pad = b:FindFirstChildOfClass("UIPadding")
+			if pad then
+				pad.PaddingLeft = UDim.new(0, 28)
+			end
 			-- A little gold coin in front of the price, like the reference.
 			local coin = Instance.new("Frame")
 			coin.Name = "Coin"
 			coin.AnchorPoint = Vector2.new(0, 0.5)
-			coin.Position = UDim2.new(0, 0, 0.5, 0)
+			coin.Position = UDim2.new(0, -24, 0.5, 0)
 			coin.Size = UDim2.fromScale(1, 1)
 			coin.SizeConstraint = Enum.SizeConstraint.RelativeYY
 			coin.BackgroundColor3 = rgb(255, 214, 60)
@@ -415,14 +414,22 @@ function ShopGui.new(screen: ScreenGui, toast: (string, Color3?) -> ()): Shop
 					card,
 					v.name,
 					`Tier {tier}`,
-					`{Balance.formatNumber(v.suckRate)} balls/s`,
-					`{v.range} stud reach`
+					`{Balance.formatMultiplier(v.coinBoost)} coins per ball`,
+					`{Balance.formatNumber(v.suckRate)} balls/s · {v.range} reach`
 				)
 				ModelPictures.vacuum(slot, tier, false)
 			else
 				local b = Balance.getBag(tier)
 				price = b.price
-				slot = cardContents(card, b.name, `Tier {tier}`, `Holds {Balance.formatNumber(b.capacity)}`, "balls")
+				local now = Balance.getBag(owned).capacity
+				local more = math.floor((b.capacity / now - 1) * 100 + 0.5)
+				slot = cardContents(
+					card,
+					b.name,
+					`Tier {tier}`,
+					`Holds {Balance.formatNumber(b.capacity)} balls`,
+					if isOwned then "Equipped" else `+{more}% bigger`
+				)
 				ModelPictures.bag(slot, tier, levelColor(), false)
 			end
 			local required = Balance.requiredLevelOf(tier)

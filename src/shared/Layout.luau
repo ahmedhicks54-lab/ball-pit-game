@@ -61,6 +61,7 @@ export type Segment = {
 	pipeZ: number, -- pipes stand at +/- this Z
 	mouthZ: number, -- pipe mouths pour at +/- this Z
 	wallX: number,
+	pipeCount: number, -- refill pipes per side
 }
 
 local function pitSizeFor(pitSize: number): (number, number)
@@ -74,7 +75,8 @@ end
 
 Layout.Segments = {} :: { Segment }
 local cursor = 0
-for _, level in Balance.Levels do
+for index = 1, Balance.LEVEL_COUNT do
+	local level = Balance.Levels[index]
 	local pitLength, pitHalfWidth = pitSizeFor(level.pitSize)
 	local startX = cursor
 	local pitStartX = startX + Layout.LOBBY_LENGTH
@@ -94,6 +96,7 @@ for _, level in Balance.Levels do
 		pipeZ = pitHalfWidth + Layout.RIM_THICKNESS + Layout.PIPE_RADIUS + 1,
 		mouthZ = math.max(0, pitHalfWidth - 1),
 		wallX = endX - Layout.WALL_THICKNESS / 2,
+		pipeCount = math.max(1, math.floor(pitLength / 18)),
 	})
 	cursor = endX
 end
@@ -102,20 +105,60 @@ Layout.WORLD_START_X = 0
 Layout.WORLD_END_X = cursor
 Layout.FINALE_LENGTH = 30 -- a small trophy area after the last level
 
+-- The Infinite Golden Ball Pit: one big room far past the end of the hall,
+-- reached only through the golden doors. It is Segments[GOLDEN_LEVEL].
+Layout.GOLDEN_GAP = 80
+Layout.GOLDEN_HALF_WIDTH = 18 -- pit half size along Z
+Layout.GOLDEN_ROOM_HALF_Z = 36 -- room walls at +/- this Z
+Layout.GOLDEN_ROOM_HEIGHT = 44
+Layout.GOLDEN_PIPES_PER_SIDE = 4
+do
+	local d = Balance.BALL_DIAMETER
+	local half = Layout.GOLDEN_HALF_WIDTH
+	local area = Balance.GOLDEN_PIT_SIZE * d * d / Layout.PIT_FILL_LAYERS
+	local pitLength = math.ceil(area / (half * 2))
+	local startX = Layout.WORLD_END_X + Layout.FINALE_LENGTH + Layout.GOLDEN_GAP
+	local pitStartX = startX + Layout.LOBBY_LENGTH
+	local pitEndX = pitStartX + pitLength
+	local endX = pitEndX + 16
+	Layout.Segments[Balance.GOLDEN_LEVEL] = {
+		level = Balance.GOLDEN_LEVEL,
+		startX = startX,
+		endX = endX,
+		shopX = startX + 7,
+		depositX = startX + 17,
+		pitStartX = pitStartX,
+		pitEndX = pitEndX,
+		pitLength = pitLength,
+		pitHalfWidth = half,
+		pitCenterX = (pitStartX + pitEndX) / 2,
+		pipeZ = half + Layout.RIM_THICKNESS + Layout.PIPE_RADIUS + 1,
+		mouthZ = half - 1,
+		wallX = endX,
+		pipeCount = Layout.GOLDEN_PIPES_PER_SIDE,
+	}
+end
+Layout.Golden = Layout.Segments[Balance.GOLDEN_LEVEL]
+
 -- Which level's segment contains this X position (clamped to the world).
+-- Anywhere in the golden room is GOLDEN_LEVEL.
 function Layout.levelAtX(x: number): number
-	for _, segment in Layout.Segments do
+	if x >= Layout.Golden.startX - 2 then
+		return Balance.GOLDEN_LEVEL
+	end
+	for index = 1, Balance.LEVEL_COUNT do
+		local segment = Layout.Segments[index]
 		if x < segment.endX then
 			return segment.level
 		end
 	end
-	return #Layout.Segments
+	return Balance.LEVEL_COUNT
 end
 
 -- X positions of the refill pipes along a pit (the same on both sides).
 -- Longer pits get more pipes.
 function Layout.pipeXs(segment: Segment): { number }
-	local count = math.max(1, math.floor(segment.pitLength / 18))
+	local count = segment.pipeCount
 	local xs = {}
 	for i = 1, count do
 		table.insert(xs, segment.pitStartX + segment.pitLength * (i - 0.5) / count)

@@ -7,7 +7,7 @@ export type SaveData = {
 	vacuumTier: number,
 	bagTier: number,
 	unlockedLevel: number, -- highest level you can walk into
-	frontierCollected: number, -- balls vacuumed so far in the unlocked level's pit
+	frontierCollected: number, -- balls vacuumed so far toward the unlocked level's goal
 	bag: number, -- balls currently in the bag
 	completed: boolean, -- true once the last level's pit is cleared
 }

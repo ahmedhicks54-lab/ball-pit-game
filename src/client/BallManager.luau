@@ -31,7 +31,14 @@ local LevelStateRemote = Remotes:WaitForChild("LevelState") :: RemoteEvent
 local CollectRejected = Remotes:WaitForChild("CollectRejected") :: RemoteEvent
 
 -- One colour per level (see Balance.COLOR_*).
+local GOLDEN = Balance.GOLDEN_LEVEL
+local GOLD = Color3.fromRGB(255, 196, 30)
+local GOLD_SHINE = 0.5
+
 local function levelColor(level: number): Color3
+	if level == GOLDEN then
+		return GOLD
+	end
 	local info = Balance.Levels[level]
 	return Color3.fromHSV(info.hue, Balance.COLOR_SATURATION, Balance.COLOR_VALUE)
 end
@@ -75,7 +82,7 @@ local function newBall(level: number, id: number, position: Vector3, anchored: b
 	ball.Color = levelColor(level)
 	-- Glossy: smooth plastic with a bit of mirror shine.
 	ball.Material = Enum.Material.SmoothPlastic
-	ball.Reflectance = BALL_SHINE
+	ball.Reflectance = if level == GOLDEN then GOLD_SHINE else BALL_SHINE
 	ball.TopSurface = Enum.SurfaceType.Smooth
 	ball.BottomSurface = Enum.SurfaceType.Smooth
 	ball.CastShadow = false
@@ -180,7 +187,7 @@ local function playPourStreams(level: number, segment: Layout.Segment): () -> ()
 			part.Size = Vector3.one * d
 			part.Color = color
 			part.Material = Enum.Material.SmoothPlastic
-			part.Reflectance = BALL_SHINE
+			part.Reflectance = if level == GOLDEN then GOLD_SHINE else BALL_SHINE
 			part.Anchored = true
 			part.CanCollide = false
 			part.CanQuery = false
@@ -432,6 +439,9 @@ function BallManager.release(part: BasePart)
 	end
 end
 
+-- The golden pipes never stop pouring while you are in the golden room.
+local stopGoldenStreams: (() -> ())? = nil
+
 local function updateMaterialized()
 	local state = ClientState.state
 	local character = Players.LocalPlayer.Character
@@ -458,6 +468,14 @@ local function updateMaterialized()
 		elseif not wanted and pit.materialized then
 			dematerialize(pit)
 		end
+	end
+
+	local inGolden = current == GOLDEN and pits[GOLDEN] ~= nil
+	if inGolden and not stopGoldenStreams then
+		stopGoldenStreams = playPourStreams(GOLDEN, Layout.Golden)
+	elseif not inGolden and stopGoldenStreams then
+		stopGoldenStreams()
+		stopGoldenStreams = nil
 	end
 end
 

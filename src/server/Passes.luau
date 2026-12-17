@@ -12,16 +12,21 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local Monetization = require(ReplicatedStorage.Shared.Monetization)
+local Testing = require(script.Parent.Testing)
 
 local Passes = {}
 
 local PASSES = {
 	{ id = Monetization.HEAVENLY_VACUUM_PASS_ID, attribute = Monetization.HEAVENLY_ATTRIBUTE },
 	{ id = Monetization.INFINITE_BAG_PASS_ID, attribute = Monetization.INFINITE_ATTRIBUTE },
+	{ id = Monetization.GOLDEN_PIT_PASS_ID, attribute = Monetization.GOLDEN_ATTRIBUTE },
 }
 
 local function owns(player: Player, passId: number): boolean
 	if RunService:IsStudio() and Monetization.STUDIO_GIVE_ALL then
+		return true
+	end
+	if Testing.TESTER_GETS_PASSES and Testing.isTester(player) then
 		return true
 	end
 	if passId == 0 then
