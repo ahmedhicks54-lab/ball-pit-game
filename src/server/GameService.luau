@@ -165,6 +165,16 @@ local function startSession(session: Session)
 	if hasGolden(session) then
 		sendPit(session, GOLDEN, false)
 	end
+	if not PlayerData.isSaving() then
+		-- Only happens in Studio: tell the tester why nothing will be kept.
+		task.delay(3, function()
+			Notify:FireClient(
+				session.player,
+				"Message",
+				"Progress is NOT saving in Studio. Turn on Game Settings > Security > Enable Studio Access to API Services."
+			)
+		end)
+	end
 end
 
 local function refillPit(session: Session, level: number)

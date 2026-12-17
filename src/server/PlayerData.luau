@@ -26,7 +26,7 @@ type SaveData = Types.SaveData
 
 local STORE_NAME = "BallPitPlayerData"
 local SCHEMA_VERSION = 1
-local AUTOSAVE_INTERVAL = 90
+local AUTOSAVE_INTERVAL = 60
 local LOCK_EXPIRY = 30 * 60 -- seconds
 local MAX_ATTEMPTS = 5
 local LOCK_WAIT_ATTEMPTS = 6 -- how often to wait for another server's lock
@@ -230,6 +230,11 @@ function PlayerData.save(profile: Profile, release: boolean)
 	profile.saving = true
 	writeData(profile, release)
 	profile.saving = false
+end
+
+-- False when DataStores can't be used (Studio without API access).
+function PlayerData.isSaving(): boolean
+	return savingEnabled and store ~= nil
 end
 
 function PlayerData.get(player: Player): Profile?
