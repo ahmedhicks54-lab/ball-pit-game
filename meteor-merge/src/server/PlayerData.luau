@@ -95,6 +95,7 @@ local function defaultData(): SaveData
 		dayGifts = 0,
 		goals = {},
 		strongBalls = 0,
+		revives = 0,
 		skins = { [Skins.DEFAULT] = true },
 		skin = Skins.DEFAULT,
 		lastSeen = os.time(),
@@ -170,7 +171,7 @@ local function sanitizeBoard(raw: any): any
 		top = asInt(raw.top, 1, 1, Sim.MAX_LEVEL),
 		over = raw.over == true,
 		ring = asInt(raw.ring, 0, 0, 1),
-		bomb = asInt(raw.bomb, 0, 0, 2),
+		bomb = math.min(1, asInt(raw.bomb, 0, 0, 2)),
 		big = asInt(raw.big, 1, 1, 1e6),
 		deep = asInt(raw.deep, 1, 1, 1e6),
 		event = event,
@@ -211,6 +212,7 @@ local function sanitize(raw: any): SaveData
 		data.goals[goal.id] = asInt(asTable(raw.goals)[goal.id], 0, 0, 1000)
 	end
 	data.strongBalls = asInt(raw.strongBalls, 0, 0, 1000)
+	data.revives = asInt(raw.revives, 0, 0, 1000)
 	for id, owned in asTable(raw.skins) do
 		if owned == true and Skins.ById[id] then
 			data.skins[id] = true

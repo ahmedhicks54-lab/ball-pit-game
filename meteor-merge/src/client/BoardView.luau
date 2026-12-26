@@ -32,10 +32,12 @@ local WHITE = Color3.new(1, 1, 1)
 local INK = Color3.fromRGB(48, 20, 72)
 local CREAM = Color3.fromRGB(255, 244, 224)
 local GOLD = Color3.fromRGB(255, 200, 62)
+local AMBER = Color3.fromRGB(240, 150, 20) -- neon looks much brighter than its colour
 local CORAL = Color3.fromRGB(255, 104, 92)
 local MISSILE_BLUE = Color3.fromRGB(64, 196, 255)
 local BALL_SIZE = Sim.RADIUS * 2 * S
 local RIDE_SPEED = 25 -- board units per second through the tube
+local HELD_SIZE = 0.6 -- a ball that is still in its chest
 local MAX_STEPS_PER_FRAME = 24
 local MERGE_PAUSE = 0.2 -- seconds between merges in the tube
 local POPUPS = 24
@@ -67,7 +69,6 @@ type RockView = {
 	pieces: { Piece },
 	caps: { Piece }, -- pieces that show the block's own colour
 	sides: { Piece }, -- pieces in the darker shade
-	layers: { { Piece } }, -- deep stacks: the layers behind the front one
 	shadow: Piece?,
 	label: TextLabel,
 	carrier: BasePart, -- holds the number
@@ -100,6 +101,18 @@ type BallView = {
 }
 
 type MarkView = { parts: { Piece }, y: number, goal: number, row: number }
+type Opening = {
+	model: Chest.Model,
+	color: Color3,
+	x: number, -- studs
+	y: number,
+	z: number,
+	time: number,
+	stay: number,
+	kick: number, -- the chest jumps back a little when a ball pops out
+	prize: boolean, -- a power-up flies out
+	opened: boolean,
+}
 type Golden = { part: BasePart, color: Color3, halo: { BasePart } }
 type Popup = { part: BasePart, label: TextLabel, stroke: UIStroke, left: number, x: number, y: number }
 
@@ -185,6 +198,8 @@ function BoardView.new(slot: number, isOwn: boolean)
 		riders = {} :: { BallView }, -- balls in the tube, in the order they came home
 		depth = Layout.FIELD_Z, -- how deep the tray is right now
 		tray = nil :: { { part: BasePart, at: CFrame, size: Vector3 } }?,
+		openings = {} :: { Opening }, -- chests opening right now
+		chests = {} :: { [Color3]: { Chest.Model } }, -- and ones to use again
 		golden = nil :: { Golden }?,
 		pending = nil :: Pending?,
 		spark = spark,
@@ -288,47 +303,99 @@ local function sound(self: BoardView, name: Sounds.SoundName, pitch: number?)
 	end
 end
 
--- Whatever was hidden in the block shows itself: a chest that hops up, or a
--- star shard that flies to the strip under the tube.
+-- A glowing shape that flies out of a block to its place on the screen.
+local function flyAway(self: BoardView, kind: number, from: CFrame, goal: CFrame)
+	Prism.build(Shapes.Outlines[kind], 1.5, 0.7, 0, GOLD, Enum.Material.Neon, function(piece)
+		piece.part.CFrame = from * piece.offset
+		piece.part.Parent = self.folder
+		local tween = TweenService:Create(piece.part, TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), { CFrame = goal * piece.offset })
+		tween.Completed:Once(function()
+			piece.part:Destroy()
+		end)
+		tween:Play()
+	end)
+end
+
+-- Opening chests: the lid rattles, swings open, and the balls (or a power-up)
+-- jump out. The Sim holds the balls back until the lid is up.
+local CHEST_SCALE = 1.35
+local LID_AT, LID_TIME, LID_OPEN = 0.2, 0.2, 1.9 -- seconds, seconds, radians
+local CHEST_FADE = 0.2
+
+local function openChest(self: BoardView, x: number, y: number, z: number, color: Color3, balls: number, prize: boolean)
+	local spare = self.chests[color]
+	local model = if spare then table.remove(spare) else nil
+	if not model then
+		model = Chest.opening(color, CHEST_SCALE)
+	end
+	for _, list in { (model :: Chest.Model).body, (model :: Chest.Model).lid } do
+		for _, piece in list do
+			piece.part.Transparency = 0
+			piece.part.Parent = self.folder
+		end
+	end
+	table.insert(self.openings, {
+		model = model :: Chest.Model, color = color, x = x, y = y, z = z, time = 0, stay = 0.85 + balls * 0.11,
+		kick = 0, prize = prize, opened = false,
+	})
+	shockwave(self, x, y, color:Lerp(WHITE, 0.3), ROW * 0.8)
+end
+
+local function updateChests(self: BoardView, dt: number)
+	for i = #self.openings, 1, -1 do
+		local chest = self.openings[i]
+		chest.time += dt
+		local time = chest.time
+		local early = math.clamp(time / LID_AT, 0, 1)
+		local roll = if early < 1 then math.sin(time * 50) * 0.12 * early else 0
+		local hop = math.sin(early * math.pi) * 0.7
+		chest.kick *= math.exp(-dt * 14)
+		-- The lid swings a bit too far and settles
+		local t = math.clamp((time - LID_AT) / LID_TIME, 0, 1) - 1
+		local angle = if time > LID_AT then LID_OPEN * (1 + 2.7 * t * t * t + 1.7 * t * t) else 0
+		local at = self.home * CFrame.new(chest.x, chest.y + hop - chest.kick * 0.5, chest.z) * CFrame.Angles(0, 0, roll)
+		Chest.place(chest.model, at, CHEST_SCALE, angle)
+		if not chest.opened and time > LID_AT then
+			chest.opened = true
+			burst(self, chest.x, chest.y + 1, GOLD, 12)
+			sound(self, "Chest")
+			if chest.prize then
+				flyAway(self, Shapes.STAR, self.home * CFrame.new(chest.x, chest.y + 1, chest.z), self.home * CFrame.new(10.6 * S, 8 * S, 3))
+			end
+		end
+		local fade = (time - chest.stay) / CHEST_FADE
+		if fade > 0 then
+			local done = fade >= 1
+			for _, list in { chest.model.body, chest.model.lid } do
+				for _, piece in list do
+					piece.part.Transparency = math.min(fade, 1)
+					if done then
+						piece.part.Parent = nil
+					end
+				end
+			end
+			if done then
+				table.remove(self.openings, i)
+				local spare = self.chests[chest.color] or {}
+				self.chests[chest.color] = spare
+				table.insert(spare, chest.model)
+			end
+		end
+	end
+end
+
+-- Whatever was hidden in the block shows itself: a chest that opens, or a star
+-- shard that flies to the strip under the tube.
 local function reveal(self: BoardView, rock: Sim.Rock, balls: number)
 	local x, y = rock.x * S, rock.y * S
-	local inside: number = rock.c or 0
-	if inside == Sim.SHARD then
-		local pieces: { Piece } = {}
-		Prism.build(Shapes.Outlines[Shapes.KITE], 1.5, 0.7, 0, GOLD, Enum.Material.Neon, function(piece)
-			table.insert(pieces, piece)
-		end)
-		for _, piece in pieces do
-			piece.part.CFrame = self.home * CFrame.new(x, y, 3) * piece.offset
-			piece.part.Parent = self.folder
-			local tween = TweenService:Create(piece.part, TweenInfo.new(0.75, Enum.EasingStyle.Quad, Enum.EasingDirection.InOut), {
-				CFrame = self.home * CFrame.new(2 * S, (Sim.HEIGHT + 1.6) * S, 3) * piece.offset,
-			})
-			tween.Completed:Once(function()
-				piece.part:Destroy()
-			end)
-			tween:Play()
-		end
+	if rock.c == Sim.SHARD then
+		flyAway(self, Shapes.KITE, self.home * CFrame.new(x, y, 3), self.home * CFrame.new(2 * S, (Sim.HEIGHT + 1.6) * S, 3))
 		sound(self, "Item", 1.3)
-	elseif inside == Sim.BALLS or inside == Sim.ITEM then
-		local color = if inside == Sim.ITEM then Chest.PURPLE elseif balls >= 3 then Chest.BLUE else Chest.GREEN
-		local pieces = Chest.pieces(color, 1.35)
-		local from = self.home * CFrame.new(x, y, 2.5)
-		local to = from * CFrame.new(0, 1.6, 1) * CFrame.Angles(0, 0, 0.16)
-		for _, piece in pieces do
-			piece.part.CFrame = from * piece.offset
-			piece.part.Parent = self.folder
-			TweenService:Create(piece.part, TweenInfo.new(0.4, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { CFrame = to * piece.offset }):Play()
-		end
-		task.delay(0.8, function()
-			for _, piece in pieces do
-				piece.part:Destroy()
-			end
-			burst(self, x, y + 1.6, color, 12)
-			burst(self, x, y + 1.6, GOLD, 8)
-		end)
-		shockwave(self, x, y, color:Lerp(WHITE, 0.3), ROW * 0.8)
-		sound(self, "Chest")
+	elseif rock.c == Sim.ITEM then
+		openChest(self, x, y, 0, Chest.PURPLE, 0, true)
+	elseif rock.c == Sim.BALLS then
+		-- The balls are already inside; they tell how far back the chest is.
+		openChest(self, x, y, 0, if balls >= 3 then Chest.BLUE else Chest.GREEN, balls, false)
 	end
 end
 
@@ -379,8 +446,9 @@ local function placeRock(self: BoardView, view: RockView)
 	end
 end
 
-local function lookOf(rock: Sim.Rock): string
-	return `{rock.k},{rock.a},{rock.w},{rock.f},{rock.u == true},{rock.c ~= nil}`
+-- deep: the 3D event is on, and every block reaches all the way back
+local function lookOf(rock: Sim.Rock, deep: boolean): string
+	return `{deep},{rock.k},{rock.a},{rock.w},{rock.f},{rock.u == true},{rock.c ~= nil}`
 end
 
 local function writeHp(view: RockView)
@@ -388,25 +456,6 @@ local function writeHp(view: RockView)
 	if rock.hp ~= view.shown then
 		view.shown = rock.hp
 		view.label.Text = Format.health(math.max(1, math.ceil(rock.hp)))
-	end
-end
-
--- How many layers a deep stack still has behind its front.
-local function showLayers(self: BoardView, view: RockView, quiet: boolean?)
-	local rock = view.rock
-	local keep = math.ceil(rock.hp / rock.max * LAYERS) - 1
-	for i = #view.layers, math.max(1, keep + 1), -1 do
-		local layer = table.remove(view.layers, i) :: { Piece }
-		for _, piece in layer do
-			local index = table.find(view.pieces, piece)
-			if index then
-				table.remove(view.pieces, index)
-			end
-			piece.part:Destroy()
-		end
-		if not quiet then
-			burst(self, view.x, view.y, STACKS[rock.id % #STACKS + 1][2], 5)
-		end
 	end
 end
 
@@ -431,9 +480,8 @@ local function fitCapsule(view: RockView)
 	end
 end
 
-local function buildRock(self: BoardView, rock: Sim.Rock): RockView
+local function buildRock(self: BoardView, rock: Sim.Rock, deep: boolean): RockView
 	local pieces: { Piece }, caps: { Piece }, sides: { Piece } = {}, {}, {}
-	local layers: { { Piece } } = {}
 	local function into(list: { Piece }?): (Piece) -> ()
 		return function(piece)
 			table.insert(pieces, piece)
@@ -453,10 +501,11 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 	end
 	if rock.k == Shapes.CAPSULE then
 		local wide = Shapes.CAPSULE_RADIUS * 2 * rock.f * S
-		for layer = 0, 1 do
-			local size = if layer == 0 then wide else wide * 0.74
-			local add = into(if layer == 0 then sides else caps)
-			local depth = if layer == 0 then 0 else wide * 0.2
+		-- 0 is the capsule, 1 its lighter front; the rest reach back in the 3D event
+		for layer = 0, if deep then 6 else 1 do
+			local size = if layer == 1 then wide * 0.74 else wide
+			local add = into(if layer == 1 then caps else sides)
+			local depth = if layer == 0 then 0 elseif layer == 1 then wide * 0.2 else (1 - layer) * 2
 			local rod = Prism.part("Part", Vector3.new(1, size, size), WHITE) :: Part
 			rod.Shape = Enum.PartType.Cylinder
 			add({ part = rod, offset = CFrame.new(0, 0, depth), color = WHITE })
@@ -468,8 +517,9 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 		into(caps)({ part = Prism.cylinder(1.56 * S, 0.5, WHITE), offset = CFrame.new(0, 0, 1.2) * Prism.FACING, color = WHITE })
 	else
 		local material = if rock.k == Shapes.STAR then Enum.Material.Neon else nil
-		-- The bricks of a wall reach all the way to the back of the tray
-		local depth = if rock.k == Shapes.SLAB then 1.2 - Layout.FIELD_Z else 2.4
+		-- The bricks of a wall reach all the way to the back of the tray, and
+		-- during the 3D event so does every block
+		local depth = if deep and not rock.u then 1.2 - Layout.DEEP_Z elseif rock.k == Shapes.SLAB then 1.2 - Layout.FIELD_Z else 2.4
 		Prism.build(corners, S, depth, 1.2 - depth / 2, WHITE, nil, into(sides))
 		Prism.build(smaller(0.84), S, 0.5, 1.2, WHITE, material, into(caps))
 	end
@@ -477,14 +527,11 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 		-- A deep stack: the same shape again and again, paler and further back
 		local stack = STACKS[rock.id % #STACKS + 1]
 		for i = 1, LAYERS - 1 do
-			local layer: { Piece } = {}
 			Prism.build(corners, S, 1.85, -0.2, stack[1]:Lerp(stack[2], i / (LAYERS - 1)), nil, function(piece)
 				piece.offset = CFrame.new(LAYER_STEP * i) * piece.offset
 				table.insert(pieces, piece)
-				table.insert(layer, piece)
 				piece.part.Parent = self.folder
 			end)
-			layers[i] = layer
 		end
 	end
 	local shade: Piece? = nil
@@ -524,9 +571,9 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 		twinkle.Parent = pieces[1].part
 	end
 	local view: RockView = {
-		rock = rock, pieces = pieces, caps = caps, sides = sides, layers = layers, shadow = shade, label = label, carrier = carrier,
+		rock = rock, pieces = pieces, caps = caps, sides = sides, shadow = shade, label = label, carrier = carrier,
 		x = rock.x * S, y = rock.y * S, goalX = rock.x * S, goalY = rock.y * S,
-		flash = 0, shown = -1, look = lookOf(rock), length = -1,
+		flash = 0, shown = -1, look = lookOf(rock, deep), length = -1,
 	}
 	fitCapsule(view)
 	return view
@@ -554,23 +601,24 @@ local function setRocks(self: BoardView, snapshot: Types.Snapshot)
 	local old = self.rockOf
 	local before = self.snapshot
 	local newRun = before ~= nil and snapshot.row < before.row
+	local deep = snapshot.event > 0
 	self.rockOf, self.rocks = {}, {}
 	for _, rock in snapshot.rocks do
 		local view = if newRun then nil else old[rock.id]
 		local goalX, goalY = (if rock.m then Sim.slideX(self.phase) else rock.x) * S, rock.y * S
-		if view and view.look ~= lookOf(rock) then
+		if view and view.look ~= lookOf(rock, deep) then
 			-- Flattened, or turned into a deep stack
 			local x, y = view.x, view.y
 			dropView(view)
 			old[rock.id] = nil
-			view = buildRock(self, rock);
+			view = buildRock(self, rock, deep);
 			(view :: RockView).x, (view :: RockView).y = x, y
 			burst(self, x, y, CREAM, 6)
 		elseif view then
 			old[rock.id] = nil
 			view.rock = rock
 		else
-			view = buildRock(self, rock)
+			view = buildRock(self, rock, deep)
 			-- New blocks slide in from below; the star ring pops up in place.
 			if snapshot.ring == 0 then
 				(view :: RockView).y = goalY - ROW * 2.5
@@ -581,7 +629,6 @@ local function setRocks(self: BoardView, snapshot: Types.Snapshot)
 		if rock.m then
 			shown.x = goalX
 		end
-		showLayers(self, shown, true)
 		fitCapsule(shown)
 		writeHp(shown)
 		self.rockOf[rock.id] = shown
@@ -617,12 +664,12 @@ local function setMarks(self: BoardView, snapshot: Types.Snapshot)
 		else
 			local parts = Chest.pieces(Chest.PURPLE, 0.8)
 			for _, piece in parts do
-				piece.offset = CFrame.new(1.5, -1.3, 0.4) * piece.offset
+				piece.offset = CFrame.new(2.7, -1.4, 0.6) * piece.offset
 			end
 			for i = 0, 12 do
 				local dash = Prism.part("Part", Vector3.new(0.9, 0.14, 0.1), CREAM, Enum.Material.Neon)
 				dash.Transparency = 0.35
-				table.insert(parts, { part = dash, offset = CFrame.new(1 + i * 1.5, 0, -2), color = CREAM })
+				table.insert(parts, { part = dash, offset = CFrame.new(1.4 + i * 1.5, 0, -2), color = CREAM })
 			end
 			local _, label = newLabel(parts[1].part, 2.2, 1)
 			label.Text = tostring(mark.row);
@@ -637,9 +684,7 @@ local function setMarks(self: BoardView, snapshot: Types.Snapshot)
 	for _, view in old do
 		if self.snapshot and snapshot.row >= view.row then
 			-- It reached the top: the chest gives its power-up.
-			burst(self, 2, view.y, GOLD, 16)
-			shockwave(self, 2, view.y, GOLD, ROW)
-			sound(self, "Chest")
+			openChest(self, 2.9, view.y - 1.4, 0.6, Chest.PURPLE, 0, true)
 		end
 		for _, piece in view.parts do
 			piece.part:Destroy()
@@ -786,6 +831,7 @@ local function setBalls(self: BoardView, levels: { number })
 		local view = if pick then table.remove(spare, pick) :: BallView else nil
 		if view then
 			setFuse(view, false, self.folder)
+			view.gui.Enabled = true
 			styleBall(view, skin, level, self.folder)
 		else
 			view = newBall(self, skin, level, 0, 0);
@@ -818,9 +864,6 @@ local function onSimEvent(self: BoardView, kind: string, a: any, b: any)
 			view.flash = 0.07
 			writeHp(view)
 			fitCapsule(view)
-			if rock.u then
-				showLayers(self, view)
-			end
 			popup(self, view.x, view.y, Format.short(b, true))
 		end
 		self.hits += 1
@@ -886,9 +929,32 @@ local function onSimEvent(self: BoardView, kind: string, a: any, b: any)
 	elseif kind == "loot" then
 		local ball: Sim.Ball = a
 		local view = newBall(self, skinOf(self), ball.level, ball.x, ball.y)
-		view.size = 0.5
+		view.z = ball.z
+		view.size = if ball.state == 4 then HELD_SIZE else 0.5
+		view.gui.Enabled = ball.state ~= 4 -- no number shining through the chest
 		view.free = true
 		self.balls[ball.id] = view
+		-- Its chest stands as far back as the ball
+		local chest = self.openings[#self.openings]
+		if ball.state == 4 and chest then
+			chest.z = -ball.z * S
+		end
+	elseif kind == "pop" then
+		local ball: Sim.Ball = a
+		local view = self.balls[ball.id]
+		if view then
+			view.gui.Enabled = true
+			if view.trail then
+				view.trail.Enabled = true
+			end
+		end
+		for _, chest in self.openings do
+			if math.abs(chest.x - ball.x * S) < 1.1 and math.abs(chest.y - ball.y * S) < 0.1 then
+				chest.kick = 1
+			end
+		end
+		burst(self, ball.x * S, ball.y * S + 1.5, GOLD, 5)
+		sound(self, "Fuse", 1.5 + ball.id % 4 * 0.12)
 	elseif kind == "return" then
 		local view = self.balls[(a :: Sim.Ball).id]
 		if view then
@@ -1006,6 +1072,16 @@ function BoardView.receive(self: BoardView, message: Types.BoardMessage)
 		shockwave(self, Sim.LAUNCH_X * S - 6, Sim.LAUNCH_Y * S, GOLD, 9)
 	elseif fx == "press" then
 		dropPress(self)
+	elseif fx == "revive" then
+		-- A golden blast takes the top rows away
+		for _, view in self.rocks do
+			if view.rock.y >= Sim.FIRST_Y + Sim.ROW * (Rules.REVIVE_ROWS - 0.5) then
+				burst(self, view.x, view.y, GOLD, 10)
+				shatter(self, view.x, view.y, colorOf(view.rock, board.row, self.clock), 4)
+			end
+		end
+		shockwave(self, Sim.WIDTH / 2 * S, (Sim.HEIGHT - 5) * S, GOLD, 14)
+		sound(self, "Clear")
 	end
 	show(self, board)
 end
@@ -1079,6 +1155,7 @@ end
 
 function BoardView.update(self: BoardView, dt: number)
 	self.clock += dt
+	updateChests(self, dt * (if self.volley then self.speed else 1))
 	local volley = self.volley
 	if volley and not volley.done then
 		self.seconds += dt
@@ -1118,7 +1195,10 @@ function BoardView.update(self: BoardView, dt: number)
 			view.x, view.y = Layout.tubePoint(along)
 			view.z = 0
 		end
-		view.size += (BALL_SIZE - view.size) * ease
+		local ball = if view.free and volley then volley.balls[index] else nil
+		if not ball or ball.state ~= 4 then
+			view.size += (BALL_SIZE - view.size) * ease
+		end
 		placeBall(self, view)
 	end
 
@@ -1220,7 +1300,7 @@ function BoardView.setGolden(self: BoardView, amount: number)
 				if part.Name == "Rim" then
 					-- Three flat strips through the pipe, each wider and fainter
 					for i = 1, 3 do
-						local strip = Prism.part("Part", Vector3.new(part.Size.X + 0.12 + i * 0.08, part.Size.Y + i * 0.6, 0.05), GOLD, Enum.Material.Neon)
+						local strip = Prism.part("Part", Vector3.new(part.Size.X + 0.12 + i * 0.08, part.Size.Y + i * 0.6, 0.05), AMBER, Enum.Material.Neon)
 						strip.CFrame = part.CFrame * CFrame.new(0, 0, -0.1 * i)
 						strip.Parent = self.folder
 						halo[i] = strip
@@ -1234,7 +1314,7 @@ function BoardView.setGolden(self: BoardView, amount: number)
 	end
 	local pulse = 0.5 + 0.5 * math.sin(self.clock * 4)
 	for _, entry in golden :: { Golden } do
-		entry.part.Color = entry.color:Lerp(GOLD:Lerp(CREAM, pulse * 0.45), amount)
+		entry.part.Color = entry.color:Lerp(AMBER:Lerp(GOLD, pulse * 0.6), amount)
 		entry.part.Material = if amount > 0.4 then Enum.Material.Neon else Enum.Material.SmoothPlastic
 		for _, strip in entry.halo do
 			strip.Transparency = 1 - amount * (0.14 + 0.16 * pulse)

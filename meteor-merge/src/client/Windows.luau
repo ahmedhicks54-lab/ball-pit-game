@@ -41,19 +41,19 @@ local builders: { [string]: () -> () } = {}
 
 Windows.onUse = nil :: ((string) -> ())? -- set by the Hud: use a power-up
 Windows.onWalk = nil :: (() -> ())?
-Windows.isRescue = false -- the run is over until it is saved or ended
+Windows.isRescue = false -- the run is over until it is revived or ended
 
 local TABS: { [string]: { string } } = {
 	tasks = { "Daily Tasks", "Goals" },
 	shop = { "Shop", "Planets" },
 	league = { "League" },
 	settings = { "Settings" },
-	rescue = { "Out of space!" },
+	rescue = { "Game over!" },
 	result = { "Run over" },
 }
 
 -- Short windows; the others use the full height.
-local HEIGHTS: { [string]: number } = { rescue = 520, result = 430, settings = 590, league = 620 }
+local HEIGHTS: { [string]: number } = { rescue = 424, result = 430, settings = 590, league = 620 }
 
 local order = 0
 local function row(height: number, color: Color3?): Frame
@@ -342,29 +342,32 @@ function builders.settings()
 	}, 19)
 end
 
--- Saving a run, and the end of one -------------------------------------------------------------------
+-- Reviving a run, and the end of one -------------------------------------------------------------------
 
 function builders.rescue()
 	local state = ClientState.state :: any
-	note("Your blocks reached the top. Use a power-up to keep going! Take your time, nothing moves.", 66)
-	for _, item in Rules.Items do
-		if item.rescue then
-			local amount = state.items[item.id]
-			local frame = row(124)
-			Ui.icon(item.id, UDim2.fromOffset(12, 10), UDim2.fromOffset(100, 100), frame)
-			Ui.bold({ Size = UDim2.fromOffset(170, 30), Position = UDim2.fromOffset(122, 14), Text = item.name, TextXAlignment = LEFT, TextWrapped = false, Parent = frame }, 24)
-			dark({ Size = UDim2.fromOffset(170, 60), Position = UDim2.fromOffset(122, 48), Text = item.blurb, TextXAlignment = LEFT, TextYAlignment = Enum.TextYAlignment.Top, Parent = frame }, 17)
-			Ui.button({ Position = UDim2.fromOffset(302, 32), Size = UDim2.fromOffset(110, 62), Text = if amount > 0 then `USE ({amount})` else "GET", TextSize = 22, Parent = frame },
-				if amount > 0 then Ui.GREEN else Ui.VIOLET, 16, function()
-					if amount > 0 then
-						if Windows.onUse then
-							Windows.onUse(item.id)
-						end
-					else
-						Windows.openShop(item.id)
-					end
-				end)
+	note("Your blocks crossed the line, so this run is over.", 50)
+	local card = row(196)
+	Ui.icon("heart", UDim2.fromOffset(14, 14), UDim2.fromOffset(92, 92), card)
+	Ui.bold({ Size = UDim2.fromOffset(290, 34), Position = UDim2.fromOffset(120, 18), Text = "Revive", TextXAlignment = LEFT, TextWrapped = false, Parent = card }, 28)
+	dark({
+		Size = UDim2.fromOffset(290, 48), Position = UDim2.fromOffset(120, 54), Text = "Clears all the blocks near the top. Your score, balls and row stay!",
+		TextXAlignment = LEFT, TextYAlignment = Enum.TextYAlignment.Top, Parent = card,
+	}, 18)
+	local product = Monetization.byKey("revive") :: Monetization.Product
+	local button = Ui.button({ Position = UDim2.fromOffset(16, 116), Size = UDim2.new(1, -32, 0, 66), TextSize = 28, Parent = card }, Ui.GREEN, 18, function()
+		if state.revives > 0 then
+			ActionRemote:FireServer("revive")
+		else
+			Purchases.buyProduct(product)
 		end
+	end)
+	if state.revives > 0 then
+		button.label.Text = `REVIVE ({state.revives})`
+	else
+		Purchases.productPrice(product, function(text: string)
+			button.label.Text = `REVIVE  {text}`
+		end)
 	end
 	endRunButton("End this run")
 end
@@ -533,7 +536,7 @@ end
 function Windows.close()
 	openName = nil
 	shade.Visible = false
-	-- Closing the shop during a rescue goes back to the rescue choice.
+	-- Closing the shop while a run is over goes back to that choice.
 	if Windows.isRescue then
 		Windows.open("rescue")
 	end

@@ -22,6 +22,7 @@ export type SaveData = {
 	dayGifts: number, -- gifts opened on the track
 	goals: Counts, -- achievement steps already collected
 	strongBalls: number, -- bought balls that still have to be handed over
+	revives: number, -- bought revives that were not used yet
 	skins: { [string]: boolean },
 	skin: string,
 	lastSeen: number,
@@ -36,6 +37,7 @@ export type PlayerState = {
 	bestRow: number,
 	top: number,
 	shards: number,
+	revives: number,
 	counts: Counts,
 	dayCounts: Counts,
 	dayDone: { [string]: boolean },

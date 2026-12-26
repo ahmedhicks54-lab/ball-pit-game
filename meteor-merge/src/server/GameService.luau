@@ -116,6 +116,7 @@ local function stateOf(session: Session): Types.PlayerState
 		bestRow = data.bestRow,
 		top = data.top,
 		shards = data.shards,
+		revives = data.revives,
 		counts = data.counts,
 		dayCounts = data.dayCounts,
 		dayDone = data.dayDone,
@@ -351,6 +352,19 @@ function Actions.use(session: Session, id: any)
 	sendState(session)
 end
 
+-- Uses up a bought revive. They wait in the save until a run is over.
+function Actions.revive(session: Session)
+	local data = session.profile.data
+	local board = boardOf(data)
+	if data.revives < 1 or not board.over or session.working then
+		return
+	end
+	data.revives -= 1
+	Board.revive(board, roll)
+	sendBoard(session, "revive")
+	sendState(session)
+end
+
 -- The reward dial for a new biggest ball.
 function Actions.prize(session: Session)
 	local board = boardOf(session.profile.data)
@@ -552,6 +566,10 @@ function GameService.give(player: Player, product: Monetization.Product): boolea
 		giveItem(data, loot, id, amount)
 	end
 	data.strongBalls += product.strongBalls or 0
+	if product.revives then
+		data.revives += product.revives
+		Actions.revive(session, nil)
+	end
 	if handOverBalls(session) then
 		updateRecords(session)
 		sendBoard(session)

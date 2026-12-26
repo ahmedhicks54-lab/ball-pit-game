@@ -3,8 +3,8 @@
 	Board: what happens between shots. Balls line up in the tube and equal
 	neighbours merge, the blocks climb a row and a new row arrives. Clear every
 	block and a ring of stars appears. If a block reaches the top the board is
-	"over": the run waits (for as long as you like) until a power-up saves it or
-	you end the run. Only the server uses this for real; clients get the result.
+	"over": power-ups can't help any more. The run waits (for as long as you
+	like) until you revive it or end it. Only the server uses this for real; clients get the result.
 ]]
 
 local Sim = require("./Sim")
@@ -24,7 +24,7 @@ export type Board = {
 	top: number, -- biggest ball level made this run
 	over: boolean,
 	ring: number, -- 1 while a star ring has just appeared
-	bomb: number, -- 1: the next first ball carries a bomb; 2: and it is saving the run
+	bomb: number, -- 1: the next first ball carries a bomb
 	big: number, -- the row that brings the next big block
 	deep: number, -- the row that starts the next 3D event
 	event: number, -- shots left in the 3D event (0 = not now)
@@ -158,7 +158,7 @@ end
 -- Everything climbs and one new row slides in.
 local function nextRow(board: Board, random: Random, rich: boolean?)
 	board.row += 1
-	local big = not rich and board.event == 0 and board.row >= board.big
+	local big = not rich and board.event == 0 and board.row >= board.big and Board.highest(board) + ROW * 2 < Sim.DEAD_Y
 	rise(board, if big then ROW * 2 else ROW)
 	if board.row % Rules.MARK_EVERY == 0 then
 		table.insert(board.marks, { y = FIRST_Y + ROW / 2, row = board.row })
@@ -242,7 +242,7 @@ function Board.highest(board: Board): number
 end
 
 local function checkOver(board: Board)
-	board.over = board.bomb ~= 2 and Board.highest(board) >= Sim.DEAD_Y
+	board.over = Board.highest(board) >= Sim.DEAD_Y
 end
 
 local function changed(board: Board, random: Random)
@@ -371,7 +371,6 @@ function Board.advance(board: Board, v: Sim.Volley, random: Random): Outcome
 	end
 	board.rocks = rocks
 
-	local saving = board.bomb == 2
 	local afterRing = board.ring > 0
 	board.bomb, board.ring = 0, 0
 	if #rocks == 0 then
@@ -384,7 +383,7 @@ function Board.advance(board: Board, v: Sim.Volley, random: Random): Outcome
 			starRing(board)
 			outcome.cleared = true
 		end
-	elseif not saving then
+	else
 		-- An almost empty board gets more than one row.
 		local rows = 1
 		if #rocks <= 2 and Board.highest(board) < FIRST_Y + ROW * 2.5 then
@@ -405,7 +404,7 @@ function Board.advance(board: Board, v: Sim.Volley, random: Random): Outcome
 		end
 	end
 	for i = #board.marks, 1, -1 do
-		if board.marks[i].y >= Sim.DANGER_Y - 0.5 then
+		if board.marks[i].y >= Sim.DEAD_Y - ROW - 0.5 then
 			table.remove(board.marks, i)
 			outcome.marks += 1
 		end
@@ -446,8 +445,8 @@ end
 
 -- Why a power-up can't be used right now, or nil if it can.
 function Board.blocked(board: Board, id: string): string?
-	if board.over and not Rules.ItemById[id].rescue then
-		return "That can't save this run. Try a Nova Bomb or a Star Press!"
+	if board.over then
+		return "This run is over. Only a revive can bring it back!"
 	end
 	if id == "sort" then
 		return if #board.balls < 2 then "You need at least two balls for that!" else nil
@@ -470,19 +469,32 @@ function Board.blocked(board: Board, id: string): string?
 		for _, y in pressed(board) do
 			after = math.max(after, y)
 		end
-		if after > top - ROW * 0.4 or (board.over and after >= Sim.DEAD_Y) then
+		if after > top - ROW * 0.4 or after >= Sim.DEAD_Y then
 			return "Your blocks are squashed already. A Nova Bomb would help!"
 		end
 	end
 	return nil
 end
 
+-- Brings a run that is over back to life: everything near the top is cleared.
+function Board.revive(board: Board, random: Random)
+	local low: { Sim.Rock } = {}
+	for _, rock in board.rocks do
+		if rock.y < FIRST_Y + ROW * (Rules.REVIVE_ROWS - 0.5) then
+			table.insert(low, rock)
+		end
+	end
+	board.rocks = low
+	if #low == 0 then
+		nextRow(board, random)
+	end
+	changed(board, random)
+end
+
 -- Uses a power-up. Check Board.blocked first.
 function Board.use(board: Board, id: string, random: Random)
 	if id == "bomb" then
-		-- The next first ball carries it. If the run was over you get one shot to
-		-- save it, and nothing climbs after that shot.
-		board.bomb = if board.over then 2 else 1
+		board.bomb = 1 -- the next first ball carries it
 	elseif id == "press" then
 		local heights = pressed(board)
 		for _, mark in board.marks do

@@ -8,10 +8,12 @@
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage.Shared
 local Sim = require(Shared.Sim)
+local Board = require(Shared.Board)
 local Rules = require(Shared.Rules)
 local Format = require(Shared.Format)
 local Layout = require(Shared.Layout)
@@ -130,7 +132,7 @@ for i = 1, Rules.SHARDS do
 	local spot, box = UDim2.fromOffset(6 + (i - 1) * 23, 4), UDim2.fromOffset(25, 25)
 	shardIcons[i] = { full = Ui.icon("shard", spot, box, strip), empty = Ui.icon("hollow", spot, box, strip) }
 end
-Ui.icon("chest", UDim2.new(1, -44, 0, -6), UDim2.fromOffset(44, 44), strip)
+Ui.icon("chest", UDim2.new(1, -33, 0.5, -15), UDim2.fromOffset(30, 30), strip) -- fully inside the strip
 
 -- Right side: VIP, shop and power-ups -----------------------------------------------------------------
 
@@ -351,17 +353,18 @@ local eventLabel = Ui.label({ Name = "Event", AnchorPoint = MIDDLE, Position = a
 
 local liftBlocked = false
 local bombReady = false
+local urgent: { [string]: boolean } = {} -- power-ups that would help right now
 
 function Hud.setBoard(board: Types.Snapshot)
 	totalLabel.Text = Format.long(board.score)
 	if board.score == 0 then
 		Hud.setDamage(nil) -- a new run
 	end
-	local top = 0
-	for _, rock in board.rocks do
-		top = math.max(top, rock.y)
+	local top = Board.highest(board :: any)
+	danger = top >= Sim.DANGER_Y - 0.1 and not board.over
+	for _, id in { "bomb", "press" } do
+		urgent[id] = danger and Board.blocked(board :: any, id) == nil
 	end
-	danger = top >= Sim.DANGER_Y - 0.1
 	event = board.event > 0
 	eventLabel.Text = if event then `3D EVENT: {board.event} {if board.event == 1 then "SHOT" else "SHOTS"} LEFT` else ""
 	showGlow()
@@ -434,6 +437,25 @@ function Hud.start()
 	ClientState.Changed:Connect(Hud.refresh)
 	Hud.refresh()
 	NotifyRemote.OnClientEvent:Connect(onNotify)
+	-- Red means danger: the power-ups that can help swell and glow.
+	local clock = 0
+	local pulsing: { [string]: boolean } = {}
+	RunService.Heartbeat:Connect(function(dt: number)
+		clock += dt
+		for id, on in urgent do
+			local root = itemButtons[id].root
+			if on or pulsing[id] then
+				local wave = if on then 0.5 - 0.5 * math.cos(clock * 7) else 0
+				local scale = root:FindFirstChildOfClass("UIScale") or Ui.make("UIScale", { Parent = root })
+				scale.Scale = 1 + 0.16 * wave
+				local edge = root:FindFirstChildOfClass("UIStroke") :: UIStroke
+				edge.Color = Ui.WHITE:Lerp(Ui.GOLD, wave)
+				edge.Thickness = 3 + 4 * wave
+				root.ZIndex = if on then 5 else 1
+				pulsing[id] = on
+			end
+		end
+	end)
 	-- The danger glow breathes.
 	for _, edge in glow:GetChildren() do
 		TweenService:Create(edge, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()

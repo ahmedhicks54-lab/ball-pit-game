@@ -1,4 +1,4 @@
-# Meteor Merge (working title), version 5
+# Meteor Merge (working title), version 6
 
 An endless drop, bounce and merge game for Roblox. Aim, let go, and a few
 numbered balls bounce through tough numbered blocks. They roll home through the
@@ -7,7 +7,7 @@ shot. The run lasts until they reach the top and you don't save it.
 
 ## Open and test it
 
-1. Open `MeteorMerge-v5.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
+1. Open `MeteorMerge-v6.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
 2. Press **Play** (F5). Drag on the board to aim, let go to fire.
 3. For the phone layout: **Test > Device**, pick a phone, turn it upright.
 4. For two players: **Test > Clients and Servers**, 2 players, Start. Then
@@ -23,7 +23,7 @@ fresh each time.
 
 1. Publish it as a **new** experience (File > Publish to Roblox As), and set the
    server size to **12** (there are 12 boards around the plaza).
-2. Create the VIP pass and the 10 developer products listed in
+2. Create the VIP pass and the 11 developer products listed in
    `src/shared/Monetization.luau`, and paste their IDs there. Until then they show "Soon".
 3. Turn on phone, tablet and PC under Game Settings.
 
@@ -52,8 +52,10 @@ fresh each time.
 - **Power-ups** (one of each to start): Nova Bomb (your first ball blows up the
   blocks where it hits), Block Lift (more blocks
   slide in under yours), Star Press (squashes blocks to half their height, once each), Orbit Sort (lines
-  up equal balls so they merge). The Bomb and the Press can save a run: with the
-  Bomb you get one shot to clear the top, and nothing climbs after it.
+  up equal balls so they merge). When blocks get close to the top, the edges glow red and
+  the Bomb and the Press pulse.
+- **Game over**: once a block crosses the line, only a Robux revive brings the run back.
+  It clears the top blocks and keeps your score, balls and row.
 - **Daily tasks, goals and a league** give more power-ups and something to come back for.
 
 ## Changing the balance

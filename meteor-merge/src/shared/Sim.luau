@@ -27,7 +27,7 @@ Sim.HEIGHT = 18.6
 Sim.ROW = 2.1 -- how far everything climbs per row
 Sim.FIRST_Y = 2.75 -- the middle of the lowest row
 Sim.DEAD_Y = Sim.FIRST_Y + Sim.ROW * 7 - 0.05 -- a block up here ends the run
-Sim.DANGER_Y = Sim.DEAD_Y - Sim.ROW
+Sim.DANGER_Y = Sim.DEAD_Y - Sim.ROW * 2 -- two rows to go: the warning
 Sim.SLOPE = 0.09 -- the floor runs down to the door on the left
 Sim.LAUNCH_X = 4.4
 Sim.LAUNCH_Y = Sim.HEIGHT + 2.9
@@ -46,7 +46,7 @@ Sim.ITEM = 3 -- a chest with a power-up
 Sim.ONE_BALL = 4
 
 local WIDTH, HEIGHT, RADIUS, SLOPE = Sim.WIDTH, Sim.HEIGHT, Sim.RADIUS, Sim.SLOPE
-local MAX_LEVEL, DEPTH, LAYERS = Sim.MAX_LEVEL, Sim.DEPTH, Sim.LAYERS
+local MAX_LEVEL, DEPTH = Sim.MAX_LEVEL, Sim.DEPTH
 local CAPSULE, MISSILE = Shapes.CAPSULE, Shapes.MISSILE
 
 local DT = 1 / Sim.STEPS_PER_SECOND
@@ -57,11 +57,14 @@ local LAUNCH_GAP = 12 -- steps between balls
 local WALL_BOUNCE = 0.1 -- walls are slippery: a ball that hits one just slides down it
 local ROCK_BOUNCE = 0.88
 local MIN_REBOUND = 7 -- blocks always kick balls away, so nothing comes to rest
+local PATIENCE = 18 -- bounces
 local MAX_SPEED = 30
 local ROLL_SPEED = 23
+local CHEST_OPENS = 38 -- steps until an opening chest lets its first ball out
+local CHEST_GAP = 13 -- and between its balls
 local LOOT_SPEED = 14.8 -- balls hop straight up out of a chest
 local DRIFT = 9 -- 3D event: how fast balls fly towards the back
-local MAX_STEPS = 120 * 12 -- after this every ball drops straight to the floor
+local MAX_STEPS = 120 * 60 -- only for a ball that is stuck forever: then it drops through everything
 local SLIDE = 2.9 -- how far a giant star swings to each side
 Sim.PHASES = 720 -- steps for one swing there and back
 local PHASES = Sim.PHASES
@@ -95,7 +98,8 @@ export type Ball = {
 	z: number, -- how far back it is; always 0 outside the 3D event
 	vz: number,
 	touched: number, -- how many times it bounced off a block
-	state: number, -- 0 waiting, 1 flying, 2 rolling to the door, 3 gone
+	state: number, -- 0 waiting, 1 flying, 2 rolling to the door, 3 gone, 4 still in its chest
+	wait: number, -- steps until it leaves the chest
 	ghost: boolean, -- out of time: falls past the blocks
 	loot: boolean, -- fell out of a block
 	straight: boolean, -- just launched: flies in a line until it touches something
@@ -199,7 +203,7 @@ function Sim.newVolley(shot: Shot): Volley
 	for i, level in shot.balls do
 		balls[i] = {
 			id = i, level = level, x = Sim.LAUNCH_X, y = Sim.LAUNCH_Y, vx = 0, vy = 0, z = 0, vz = 0, touched = 0,
-			state = 0, ghost = false, loot = false, bomb = shot.bomb and i == 1, straight = true,
+			state = 0, wait = 0, ghost = false, loot = false, bomb = shot.bomb and i == 1, straight = true,
 		}
 	end
 	return {
@@ -238,18 +242,12 @@ function Sim.lootLevel(drop: number, roll: number): number
 	return math.min(drop + (if roll < 0.5 then 0 elseif roll < 0.82 then 1 else 2), MAX_LEVEL)
 end
 
--- Where the back of a block is. Deep stacks lose layers from the back, so balls
--- can get behind them and land on the blocks there.
-local function backOf(rock: Rock): number
-	if rock.u then
-		return math.max(1, math.ceil(rock.hp / rock.max * LAYERS)) - 0.43
-	end
-	return if rock.k == Shapes.SLAB then 2.7 else 0.6
-end
-
 -- Balls jump out of a broken block, bounce around like the others and join the tube.
+-- A chest opens first, and then lets them out one by one.
 local function pour(v: Volley, rock: Rock, count: number)
-	for _ = 1, count do
+	local chest = rock.c == Sim.BALLS
+	local z = if v.deep then random(v) * DEPTH else 0
+	for i = 1, count do
 		local ball: Ball = {
 			id = #v.balls + 1,
 			level = Sim.lootLevel(v.drop, random(v)),
@@ -257,10 +255,11 @@ local function pour(v: Volley, rock: Rock, count: number)
 			y = rock.y,
 			vx = (random(v) - 0.5) * 6,
 			vy = LOOT_SPEED,
-			z = if v.deep then random(v) * DEPTH else 0,
+			z = z,
 			vz = 0,
 			touched = 0,
-			state = 1,
+			state = if chest then 4 else 1,
+			wait = if chest then CHEST_OPENS + (i - 1) * CHEST_GAP else 0,
 			ghost = false,
 			loot = true,
 			bomb = false,
@@ -414,21 +413,6 @@ local function collide(v: Volley, ball: Ball, target: Body)
 	if depth <= 0 then
 		return
 	end
-	if v.deep then
-		local back = backOf(rock)
-		local past = ball.z - back
-		if past >= RADIUS then
-			return -- it flies past behind this block
-		elseif past > 0 and RADIUS - past < depth and back + RADIUS <= DEPTH then
-			-- It comes from behind and lands on the back of the block
-			ball.z = back + RADIUS
-			if ball.vz < 0 then
-				ball.vz = -ball.vz
-				land(v, ball, target)
-			end
-			return
-		end
-	end
 	ball.straight = false
 	ball.x += nx * depth
 	ball.y += ny * depth
@@ -439,6 +423,12 @@ local function collide(v: Volley, ball: Ball, target: Body)
 		local nudge = (random(v) - 0.5) * 2
 		ball.vx += (rebound - along) * nx - ny * nudge
 		ball.vy += (rebound - along) * ny + nx * nudge
+		if ball.touched > PATIENCE then
+			-- Caught on the same blocks for long: it hops off to the other side,
+			-- further every time, until it gets away.
+			local push = math.min((ball.touched - PATIENCE) * 0.7, 14)
+			ball.vx += if ball.x < WIDTH / 2 then push else -push
+		end
 		if v.deep then
 			ball.vz = (random(v) - 0.5) * DRIFT
 		end
@@ -547,6 +537,14 @@ function Sim.step(v: Volley)
 			fly(v, ball)
 		elseif ball.state == 2 then
 			roll(v, ball)
+		elseif ball.state == 4 then
+			ball.wait -= 1
+			if ball.wait <= 0 then
+				ball.state = 1
+				if v.on then
+					v.on("pop", ball, nil)
+				end
+			end
 		end
 	end
 	if v.launched >= v.queue and v.flying <= 0 then

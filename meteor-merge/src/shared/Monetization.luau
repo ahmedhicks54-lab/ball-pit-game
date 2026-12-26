@@ -9,7 +9,7 @@
 	In Studio, items with no ID yet can be "bought" for free so you can try the
 	whole flow (STUDIO_FREE_PRODUCTS).
 
-	Every power-up here can also be earned by playing.
+	Every power-up here can also be earned by playing. Only the revive can't.
 ]]
 
 local Monetization = {}
@@ -25,6 +25,7 @@ export type Product = {
 	suggested: number, -- Robux
 	gives: { [string]: number },
 	strongBalls: number?, -- balls as big as your biggest one
+	revives: number?, -- brings a run that is over back to life
 }
 
 -- Developer products (can be bought again and again).
@@ -39,6 +40,7 @@ Monetization.Products = {
 	{ key = "lift5", id = 0, name = "5 Block Lifts", suggested = 59, gives = { lift = 5 } },
 	{ key = "sort1", id = 0, name = "1 Orbit Sort", suggested = 15, gives = { sort = 1 } },
 	{ key = "sort5", id = 0, name = "5 Orbit Sorts", suggested = 59, gives = { sort = 5 } },
+	{ key = "revive", id = 0, name = "Revive", suggested = 39, gives = {}, revives = 1 },
 } :: { Product }
 
 Monetization.STUDIO_FREE_PRODUCTS = true -- Studio only

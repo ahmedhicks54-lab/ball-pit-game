@@ -17,7 +17,7 @@ Rules.LATE_GROWTH = 1.045
 
 function Rules.rockHp(row: number): number
 	local r = math.min(row, Rules.CURVE_ROWS)
-	local hp = 3.9 * r + 0.125 * r * r
+	local hp = 2 * r + 0.065 * r * r
 	return math.min(hp * Rules.LATE_GROWTH ^ math.max(0, row - Rules.CURVE_ROWS), 1e290)
 end
 
@@ -64,6 +64,8 @@ Rules.RING_HP = 2
 
 -- Balls -----------------------------------------------------------------------
 
+Rules.REVIVE_ROWS = 4 -- a revive leaves this many rows and clears everything above
+
 Rules.MAX_BALLS = 20
 
 -- The smallest ball chests give: always about 1/64 of your biggest one, so
@@ -79,14 +81,14 @@ Rules.PRIZE_ODDS = { 30, 16, 8, 16, 30 } -- percent
 
 -- Power-ups --------------------------------------------------------------------
 
-export type Item = { id: string, name: string, blurb: string, weight: number, rescue: boolean }
+export type Item = { id: string, name: string, blurb: string, weight: number }
 
--- weight: how often a chest gives it. rescue: can save a run that is over.
+-- weight: how often a chest gives it.
 Rules.Items = {
-	{ id = "bomb", name = "Nova Bomb", blurb = "Your first ball blows up what it hits", weight = 18, rescue = true },
-	{ id = "lift", name = "Block Lift", blurb = "Pushes 2 rows full of chests in from below", weight = 30, rescue = false },
-	{ id = "press", name = "Star Press", blurb = "Squashes blocks to half height, once each", weight = 26, rescue = true },
-	{ id = "sort", name = "Orbit Sort", blurb = "Lines up your balls so the matching ones merge", weight = 26, rescue = false },
+	{ id = "bomb", name = "Nova Bomb", blurb = "Your first ball blows up what it hits", weight = 18 },
+	{ id = "lift", name = "Block Lift", blurb = "Pushes 2 rows full of chests in from below", weight = 30 },
+	{ id = "press", name = "Star Press", blurb = "Squashes blocks to half height, once each", weight = 26 },
+	{ id = "sort", name = "Orbit Sort", blurb = "Lines up your balls so the matching ones merge", weight = 26 },
 } :: { Item }
 
 Rules.ItemById = {} :: { [string]: Item }

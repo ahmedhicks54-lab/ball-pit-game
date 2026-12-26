@@ -107,6 +107,12 @@ local drawings: { [string]: (Canvas) -> () } = {
 			c.put(piece.part, piece.offset)
 		end
 	end,
+	heart = function(c)
+		c.disc(1, 0.6, v3(-0.36, 0.26, 0), CORAL)
+		c.disc(1, 0.6, v3(0.36, 0.26, 0), CORAL)
+		c.box("Part", v3(1.02, 1.02, 0.59), cf(0, -0.1, 0) * CFrame.Angles(0, 0, math.pi / 4), CORAL)
+		c.ball(0.26, v3(-0.42, 0.42, 0.3), CREAM)
+	end,
 	shard = function(c)
 		c.shape(Shapes.KITE, 0.95, 0.4, v3(0, 0, 0), GOLD)
 		c.shape(Shapes.KITE, 0.55, 0.5, v3(-0.05, 0.06, 0.05), CREAM)

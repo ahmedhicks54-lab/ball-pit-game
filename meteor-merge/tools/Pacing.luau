@@ -95,7 +95,7 @@ local function play(seed: number, tries: number, usesItems: boolean)
 			if Board.highest(board) < Sim.FIRST_Y + Sim.ROW * 2 then
 				use("lift")
 			end
-			while board.over and (use("press") or use("bomb")) do
+			if Board.highest(board) >= Sim.DANGER_Y - 0.1 and (use("press") or use("bomb")) then
 				saves += 1
 			end
 		end
@@ -105,7 +105,7 @@ local function play(seed: number, tries: number, usesItems: boolean)
 	end
 	return {
 		minutes = time / 60, shots = shots, row = board.row, score = board.score, top = 2 ^ board.top,
-		text = `row {board.row} after {shots} shots, {string.format("%.1f", time / 60)} min{if board.over then "" else " (STILL GOING)"}, score {string.format("%.3g", board.score)}, top ball {string.format("%.3g", 2 ^ board.top)}, {string.format("%.1f", ballSum / shots)} balls, {string.format("%.1f", hits / value)} hits per ball, shot {string.format("%.1f", steps / shots / 120)}s (longest {string.format("%.0f", longest / 120)}s), {clears} clears, {saves} rescues, {used} power-ups\n      {table.concat(log, " ")}`,
+		text = `row {board.row} after {shots} shots, {string.format("%.1f", time / 60)} min{if board.over then "" else " (STILL GOING)"}, score {string.format("%.3g", board.score)}, top ball {string.format("%.3g", 2 ^ board.top)}, {string.format("%.1f", ballSum / shots)} balls, {string.format("%.1f", hits / value)} hits per ball, shot {string.format("%.1f", steps / shots / 120)}s (longest {string.format("%.0f", longest / 120)}s), {clears} clears, {saves} times saved, {used} power-ups\n      {table.concat(log, " ")}`,
 	}
 end
 
