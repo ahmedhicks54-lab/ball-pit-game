@@ -38,7 +38,7 @@ local CHEST_COLORS = {
 	[Sim.ITEM] = Color3.fromRGB(255, 120, 60),
 }
 local BALL_SIZE = Sim.RADIUS * 2 * S
-local RIDE_SPEED = 38 -- board units per second through the tube
+local RIDE_SPEED = 25 -- board units per second through the tube
 local MAX_STEPS_PER_FRAME = 24
 local MERGE_PAUSE = 0.2 -- seconds between merges in the tube
 local POPUPS = 24
@@ -185,7 +185,7 @@ function BoardView.new(slot: number, isOwn: boolean)
 		arrived = 0,
 		riders = {} :: { BallView }, -- balls in the tube, in the order they came home
 		depth = Layout.FIELD_Z, -- how deep the tray is right now
-		tray = nil :: { { part: BasePart, at: CFrame } }?,
+		tray = nil :: { { part: BasePart, at: CFrame, size: Vector3 } }?,
 		pending = nil :: Pending?,
 		spark = spark,
 		emitter = emitter,
@@ -198,6 +198,7 @@ function BoardView.new(slot: number, isOwn: boolean)
 		popups = {} :: { Popup },
 		popupAt = 0,
 		clock = 0,
+		phase = 0, -- where the giant stars are in their swing (they never stop)
 		onSettled = nil :: ((Types.BoardMessage) -> ())?, -- a shot finished and the new board is shown
 		onDamage = nil :: ((number) -> ())?, -- damage so far this shot
 		onMerge = nil :: ((number) -> ())?, -- a merge in the tube made this level
@@ -564,7 +565,7 @@ local function setRocks(self: BoardView, snapshot: Types.Snapshot)
 	self.rockOf, self.rocks = {}, {}
 	for _, rock in snapshot.rocks do
 		local view = if newRun then nil else old[rock.id]
-		local goalX, goalY = rock.x * S, rock.y * S
+		local goalX, goalY = (if rock.m then Sim.slideX(self.phase) else rock.x) * S, rock.y * S
 		if view and view.look ~= lookOf(rock) then
 			-- Flattened, or turned into a deep stack
 			local x, y = view.x, view.y
@@ -585,6 +586,9 @@ local function setRocks(self: BoardView, snapshot: Types.Snapshot)
 		end
 		local shown = view :: RockView
 		shown.goalX, shown.goalY = goalX, goalY
+		if rock.m then
+			shown.x = goalX
+		end
 		showLayers(self, shown, true)
 		fitCapsule(shown)
 		writeHp(shown)
@@ -911,7 +915,7 @@ function BoardView.idle(self: BoardView): boolean
 end
 
 -- Starts playing a shot from the board we're showing.
-function BoardView.shoot(self: BoardView, aim: number)
+function BoardView.shoot(self: BoardView, aim: number, phase: number)
 	local snapshot = self.snapshot
 	if not snapshot or self.volley then
 		return
@@ -923,6 +927,7 @@ function BoardView.shoot(self: BoardView, aim: number)
 		aim = aim,
 		drop = snapshot.drop,
 		bomb = snapshot.bomb > 0,
+		phase = phase,
 	})
 	-- The volley works on copies of the blocks; point our pictures at those.
 	for _, rock in volley.rocks do
@@ -1019,7 +1024,7 @@ function BoardView.spectate(self: BoardView, message: Types.BoardMessage, visibl
 		self:finish()
 	end
 	if visible and self.snapshot and message.aim then
-		self:shoot(message.aim)
+		self:shoot(message.aim, message.phase or 0)
 		self.pending = { board = board, message = message }
 	else
 		show(self, board)
@@ -1123,11 +1128,18 @@ function BoardView.update(self: BoardView, dt: number)
 		placeBall(self, view)
 	end
 
+	-- The giant stars keep swinging between shots, from wherever they are.
+	if volley and not volley.done then
+		self.phase = volley.phase
+	else
+		self.phase = (self.phase + dt * Sim.STEPS_PER_SECOND) % Sim.PHASES
+	end
+	local slideX = Sim.slideX(self.phase) * S
 	local row = if self.snapshot then self.snapshot.row else 1
 	for _, view in self.rocks do
-		if volley and view.rock.m then
-			view.x = view.rock.x * S -- the giant star slides during a shot
-			view.goalX = view.x
+		if view.rock.m then
+			view.x = slideX
+			view.goalX = slideX
 			placeRock(self, view)
 		end
 		local moving = math.abs(view.goalY - view.y) > 0.01 or math.abs(view.goalX - view.x) > 0.01
@@ -1204,27 +1216,32 @@ function BoardView.setDepth(self: BoardView, z: number)
 		end
 		local found = {}
 		for _, part in board:GetChildren() do
-			if part:IsA("BasePart") and (part.Name == "Field" or part.Name == "Wall") and (part.Name == "Field" or part.Size.Z > 6) then
-				table.insert(found, { part = part, at = part.CFrame })
+			if part:IsA("BasePart") and (part.Name == "Field" or (part.Name == "Wall" and part.Size.Z > 3)) then
+				table.insert(found, { part = part, at = self.home:ToObjectSpace(part.CFrame), size = part.Size })
 			end
 		end
 		self.tray = found
 		tray = found
 	end
 	self.depth = z
-	for _, entry in tray :: { { part: BasePart, at: CFrame } } do
+	for _, entry in tray :: { { part: BasePart, at: CFrame, size: Vector3 } } do
 		local part = entry.part
 		local further = z - Layout.FIELD_Z -- negative
 		if part.Name == "Field" then
-			part.CFrame = entry.at * CFrame.new(0, 0, further)
+			part.CFrame = self.home * CFrame.new(0, 0, further) * entry.at
 		else
-			part.Size = Vector3.new(part.Size.X, part.Size.Y, 1 - z)
-			part.CFrame = entry.at * CFrame.new(0, 0, further / 2)
+			-- The front stays where it is.
+			part.Size = entry.size + Vector3.new(0, 0, -further)
+			part.CFrame = self.home * CFrame.new(0, 0, further / 2) * entry.at
 		end
 	end
 	for _, view in self.rocks do
 		placeRock(self, view)
 	end
+end
+
+function BoardView.setShown(self: BoardView, on: boolean)
+	self.folder.Parent = if on then folder else nil
 end
 
 function BoardView.destroy(self: BoardView)

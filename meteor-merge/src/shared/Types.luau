@@ -79,6 +79,7 @@ export type BoardMessage = {
 	userId: number,
 	board: Snapshot?, -- the board after this message
 	aim: number?, -- shot
+	phase: number?, -- shot: where the giant stars were in their swing
 	line: { number }?, -- shot: the tube before its balls merged
 	steps: { number }?, -- shot: each merge in the tube, see Sim.mergeLine
 	fx: string?, -- set: which power-up was used, or "run" for a new run

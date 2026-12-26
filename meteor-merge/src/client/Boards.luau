@@ -21,10 +21,23 @@ local Boards = {}
 Boards.own = nil :: BoardView.BoardView?
 Boards.watching = false -- true while walking around; other boards rest while you play
 
+-- Roblox copies every table that goes through a BindableEvent, so listeners
+-- must read Boards.own instead of getting the view handed over.
 local ownReady = Instance.new("BindableEvent")
 Boards.OwnReady = ownReady.Event
 
 local views: { [number]: BoardView.BoardView } = {}
+local othersShown = false
+
+-- Other players' boards are taken out of the picture while you play.
+function Boards.showOthers(on: boolean)
+	othersShown = on
+	for _, view in views do
+		if view ~= Boards.own then
+			view:setShown(on)
+		end
+	end
+end
 
 local function canSee(view: BoardView.BoardView): boolean
 	local camera = Workspace.CurrentCamera
@@ -45,6 +58,7 @@ local function onMessage(message: Types.BoardMessage)
 	if not view then
 		view = BoardView.new(slot, mine)
 		views[slot] = view
+		view:setShown(mine or othersShown)
 	end
 	if not mine then
 		if message.kind == "shot" then
@@ -63,7 +77,7 @@ local function onMessage(message: Types.BoardMessage)
 	view:receive(message)
 	if not Boards.own then
 		Boards.own = view
-		ownReady:Fire(view)
+		ownReady:Fire()
 	end
 end
 

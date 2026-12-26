@@ -246,7 +246,9 @@ end
 
 -- Shots --------------------------------------------------------------------------
 
-local function onFire(player: Player, aim: any, turn: any)
+-- phase says where the player saw the giant stars. They may choose it freely:
+-- waiting for the right moment gives the same result.
+local function onFire(player: Player, aim: any, turn: any, phase: any)
 	local session = sessions[player]
 	if not session or session.working then
 		return
@@ -254,7 +256,7 @@ local function onFire(player: Player, aim: any, turn: any)
 	local data = session.profile.data
 	local board = boardOf(data)
 	local now = os.clock()
-	if not isWhole(aim, -Sim.AIM_STEPS, Sim.AIM_STEPS) or board.over or turn ~= board.turn or now < session.readyAt - EARLY then
+	if not isWhole(aim, -Sim.AIM_STEPS, Sim.AIM_STEPS) or not isWhole(phase, 0, Sim.PHASES - 1) or board.over or turn ~= board.turn or now < session.readyAt - EARLY then
 		-- Out of step: send the real board so the player's screen catches up.
 		if allowed(session) then
 			BoardRemote:FireClient(player, message(session, "set"))
@@ -263,7 +265,7 @@ local function onFire(player: Player, aim: any, turn: any)
 	end
 
 	session.working = true
-	local volley = Sim.newVolley(Board.shot(board, aim))
+	local volley = Sim.newVolley(Board.shot(board, aim, phase))
 	local started = os.clock()
 	while not volley.done do
 		for _ = 1, 40 do
@@ -295,6 +297,7 @@ local function onFire(player: Player, aim: any, turn: any)
 
 	local msg = message(session, "shot")
 	msg.aim = aim
+	msg.phase = phase
 	msg.line = outcome.line
 	msg.steps = outcome.steps
 	for _, other in Players:GetPlayers() do
@@ -458,7 +461,11 @@ local function placeCharacter(player: Player, character: Model)
 	end
 end
 
-local function onLoaded(player: Player, profile: PlayerData.Profile)
+local function onLoaded(player: Player)
+	local profile = PlayerData.get(player)
+	if not profile then
+		return -- already left
+	end
 	local slot = 1
 	while slots[slot] do
 		slot += 1

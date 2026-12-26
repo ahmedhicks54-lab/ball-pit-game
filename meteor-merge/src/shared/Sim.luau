@@ -45,19 +45,23 @@ Sim.ONE_BALL = 4
 
 local WIDTH, HEIGHT, RADIUS, SLOPE = Sim.WIDTH, Sim.HEIGHT, Sim.RADIUS, Sim.SLOPE
 local MAX_LEVEL = Sim.MAX_LEVEL
-local CAPSULE, GIANT_STAR, MISSILE = Shapes.CAPSULE, Shapes.GIANT_STAR, Shapes.MISSILE
+local CAPSULE, MISSILE = Shapes.CAPSULE, Shapes.MISSILE
 
 local DT = 1 / Sim.STEPS_PER_SECOND
-local GRAVITY = 27
-local LAUNCH_SPEED = 27
-local LAUNCH_GAP = 9 -- steps between balls
+-- These speeds were measured from a recording of how the game should feel.
+local GRAVITY = 40
+local LAUNCH_SPEED = 23 -- in a straight line, until the ball touches something
+local LAUNCH_GAP = 12 -- steps between balls
 local WALL_BOUNCE = 0.1 -- walls are slippery: a ball that hits one just slides down it
-local ROCK_BOUNCE = 0.78
-local MIN_REBOUND = 8.5 -- blocks always kick balls away, so nothing comes to rest
-local MAX_SPEED = 32
-local ROLL_START, ROLL_MAX, ROLL_PULL = 6, 20, 30
+local ROCK_BOUNCE = 0.88
+local MIN_REBOUND = 7 -- blocks always kick balls away, so nothing comes to rest
+local MAX_SPEED = 30
+local ROLL_SPEED = 23
+local LOOT_SPEED = 14.8 -- balls hop straight up out of a chest
 local MAX_STEPS = 120 * 12 -- after this every ball drops straight to the floor
-local SLIDE = 2.2 -- speed of the giant star
+local SLIDE = 2.9 -- how far a giant star swings to each side
+Sim.PHASES = 720 -- steps for one swing there and back
+local PHASES = Sim.PHASES
 local BLAST = 3.2 -- reach of a missile's explosion
 local BOMB_BLAST = 3.2 -- and of a Nova Bomb's
 
@@ -75,7 +79,7 @@ export type Rock = {
 	p: boolean?, -- prism: changes colour, tougher, always full
 	u: boolean?, -- deep: a tall stack of layers
 	t: number?, -- shots left before a missile takes off
-	m: number?, -- which way a giant star is sliding
+	m: number?, -- slides from side to side (giant stars); see Sim.slideX
 }
 
 export type Ball = {
@@ -88,6 +92,7 @@ export type Ball = {
 	state: number, -- 0 waiting, 1 flying, 2 rolling to the door, 3 gone
 	ghost: boolean, -- out of time: falls past the blocks
 	loot: boolean, -- fell out of a block
+	straight: boolean, -- just launched: flies in a line until it touches something
 	bomb: boolean, -- carries a Nova Bomb: the first thing it touches blows up
 }
 
@@ -100,6 +105,7 @@ export type Shot = {
 	aim: number,
 	drop: number, -- smallest ball that chests pour out
 	bomb: boolean, -- the first ball carries a Nova Bomb
+	phase: number, -- where the giant stars are in their swing, 0..PHASES - 1
 }
 
 export type Volley = {
@@ -114,6 +120,7 @@ export type Volley = {
 	dirY: number,
 	drop: number,
 	rng: number,
+	phase: number,
 	done: boolean,
 	-- results
 	returned: { number },
@@ -154,6 +161,23 @@ local function body(rock: Rock): Body
 	return { rock = rock, corners = Shapes.corners(rock), far = (Shapes.reach(rock)), cos = cos, sin = sin * rock.f }
 end
 
+-- The giant stars never stop: they swing from side to side while you aim too.
+-- Works out where they are at this moment of the swing (without sin, see above).
+function Sim.slideX(phase: number): number
+	local t = phase % PHASES / PHASES * 2 -- 0..2: to the right, then to the left
+	local side = if t < 1 then 1 else -1
+	t = t % 1
+	return WIDTH / 2 + side * 4 * t * (1 - t) * SLIDE
+end
+
+local function slide(bodies: { Body }, phase: number)
+	for _, target in bodies do
+		if target.rock.m then
+			target.rock.x = Sim.slideX(phase)
+		end
+	end
+end
+
 function Sim.newVolley(shot: Shot): Volley
 	local rocks: { Rock } = {}
 	local bodies: { Body } = {}
@@ -161,12 +185,13 @@ function Sim.newVolley(shot: Shot): Volley
 		rocks[i] = table.clone(rock) :: Rock
 		bodies[i] = body(rocks[i])
 	end
+	slide(bodies, shot.phase)
 	local dirX, dirY = Sim.direction(shot.aim)
 	local balls: { Ball } = {}
 	for i, level in shot.balls do
 		balls[i] = {
 			id = i, level = level, x = Sim.LAUNCH_X, y = Sim.LAUNCH_Y, vx = 0, vy = 0,
-			state = 0, ghost = false, loot = false, bomb = shot.bomb and i == 1,
+			state = 0, ghost = false, loot = false, bomb = shot.bomb and i == 1, straight = true,
 		}
 	end
 	return {
@@ -181,6 +206,7 @@ function Sim.newVolley(shot: Shot): Volley
 		dirY = dirY,
 		drop = shot.drop,
 		rng = shot.seed % 2147483646 + 1,
+		phase = shot.phase,
 		done = #balls == 0,
 		returned = {},
 		broken = 0,
@@ -211,12 +237,13 @@ local function pour(v: Volley, rock: Rock, count: number)
 			level = Sim.lootLevel(v.drop, random(v)),
 			x = math.clamp(rock.x, RADIUS, WIDTH - RADIUS),
 			y = rock.y,
-			vx = (random(v) - 0.5) * 12,
-			vy = 9 + random(v) * 6,
+			vx = (random(v) - 0.5) * 6,
+			vy = LOOT_SPEED,
 			state = 1,
 			ghost = false,
 			loot = true,
 			bomb = false,
+			straight = false,
 		}
 		table.insert(v.balls, ball)
 		v.flying += 1
@@ -355,13 +382,14 @@ local function collide(v: Volley, ball: Ball, target: Body)
 	if depth <= 0 then
 		return
 	end
+	ball.straight = false
 	ball.x += nx * depth
 	ball.y += ny * depth
 	local along = ball.vx * nx + ball.vy * ny
 	if along < 0 then
 		local rebound = math.max(-along * ROCK_BOUNCE, MIN_REBOUND)
 		-- A tiny random nudge stops a ball from bouncing on one spot forever.
-		local nudge = (random(v) - 0.5) * 3
+		local nudge = (random(v) - 0.5) * 2
 		ball.vx += (rebound - along) * nx - ny * nudge
 		ball.vy += (rebound - along) * ny + nx * nudge
 		if ball.bomb then
@@ -373,7 +401,7 @@ local function collide(v: Volley, ball: Ball, target: Body)
 end
 
 local function fly(v: Volley, ball: Ball)
-	local vx, vy = ball.vx, ball.vy - GRAVITY * DT
+	local vx, vy = ball.vx, ball.vy - (if ball.straight then 0 else GRAVITY * DT)
 	local speed2 = vx * vx + vy * vy
 	if speed2 > MAX_SPEED * MAX_SPEED then
 		local scale = MAX_SPEED / math.sqrt(speed2)
@@ -384,9 +412,11 @@ local function fly(v: Volley, ball: Ball)
 	if x < RADIUS then
 		x = RADIUS
 		vx = math.abs(vx) * WALL_BOUNCE
+		ball.straight = false
 	elseif x > WIDTH - RADIUS then
 		x = WIDTH - RADIUS
 		vx = -math.abs(vx) * WALL_BOUNCE
+		ball.straight = false
 	end
 	if vy > 0 and y > HEIGHT - RADIUS then
 		y = HEIGHT - RADIUS
@@ -396,7 +426,7 @@ local function fly(v: Volley, ball: Ball)
 	if y < ground then
 		y = ground
 		ball.state = 2
-		vx = math.min(vx, 0) - ROLL_START
+		vx = -ROLL_SPEED
 		vy = 0
 		if ball.bomb then
 			explode(v, ball)
@@ -416,7 +446,6 @@ local function fly(v: Volley, ball: Ball)
 end
 
 local function roll(v: Volley, ball: Ball)
-	ball.vx = math.max(ball.vx - ROLL_PULL * DT, -ROLL_MAX)
 	ball.x += ball.vx * DT
 	ball.y = RADIUS + ball.x * SLOPE
 	if ball.x < 0 then
@@ -449,17 +478,8 @@ function Sim.step(v: Volley)
 	v.steps += 1
 	local timeUp = v.steps > MAX_STEPS
 
-	for _, target in v.bodies do
-		local rock = target.rock
-		if rock.k == GIANT_STAR and rock.m then
-			rock.x += rock.m * SLIDE * DT
-			if rock.x < 2 then
-				rock.m = 1
-			elseif rock.x > WIDTH - 2 then
-				rock.m = -1
-			end
-		end
-	end
+	v.phase = (v.phase + 1) % PHASES
+	slide(v.bodies, v.phase)
 
 	for i = 1, #balls do
 		local ball = balls[i]
@@ -503,24 +523,31 @@ function Sim.finish(v: Volley): Volley
 end
 
 -- Where the first ball will fly, for the aiming dots. Stops at the first block.
-function Sim.preview(rocks: { Rock }, aim: number, points: number, stepsApart: number): { Vector2 }
+function Sim.preview(rocks: { Rock }, aim: number, phase: number, points: number, stepsApart: number): { Vector2 }
 	local bodies = {}
 	for i, rock in rocks do
-		bodies[i] = body(rock)
+		-- Copies, because the giant star moves while the ball is on its way
+		bodies[i] = body(table.clone(rock) :: Rock)
 	end
+	local straight = true
 	local dx, dy = Sim.direction(aim)
 	local x, y, vx, vy = Sim.LAUNCH_X, Sim.LAUNCH_Y, dx * LAUNCH_SPEED, dy * LAUNCH_SPEED
 	local path = {}
 	for step = 1, points * stepsApart do
-		vy -= GRAVITY * DT
+		slide(bodies, phase + step)
+		if not straight then
+			vy -= GRAVITY * DT
+		end
 		x += vx * DT
 		y += vy * DT
 		if x < RADIUS then
 			x = RADIUS
 			vx = math.abs(vx) * WALL_BOUNCE
+			straight = false
 		elseif x > WIDTH - RADIUS then
 			x = WIDTH - RADIUS
 			vx = -math.abs(vx) * WALL_BOUNCE
+			straight = false
 		end
 		if y < RADIUS + x * SLOPE then
 			break

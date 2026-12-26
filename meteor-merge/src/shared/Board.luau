@@ -144,7 +144,7 @@ local function bigRow(board: Board, random: Random)
 			end
 		end
 	elseif kind == 4 then
-		local rock = add(board, Shapes.GIANT_STAR, random(3, 7), y, hp)
+		local rock = add(board, Shapes.GIANT_STAR, 5, y, hp)
 		rock.m, rock.c = 1, Sim.ITEM
 	else
 		local rock = add(board, Shapes.BOULDER, random(2, 4), y, hp)
@@ -310,8 +310,17 @@ function Board.new(random: Random): Board
 	return board
 end
 
-function Board.shot(board: Board, aim: number): Sim.Shot
-	return { balls = board.balls, rocks = board.rocks, seed = board.seed, aim = aim, drop = Board.drop(board), bomb = board.bomb > 0 }
+-- phase: where the giant stars were when the ball was let go
+function Board.shot(board: Board, aim: number, phase: number): Sim.Shot
+	return {
+		balls = board.balls,
+		rocks = board.rocks,
+		seed = board.seed,
+		aim = aim,
+		drop = Board.drop(board),
+		bomb = board.bomb > 0,
+		phase = phase,
+	}
 end
 
 export type Outcome = {

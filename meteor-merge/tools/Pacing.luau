@@ -51,7 +51,7 @@ local function play(seed: number, tries: number, usesItems: boolean)
 	while shots < MAX_SHOTS do
 		local best, bestScore = nil, -1
 		for _ = 1, tries do
-			local try = Sim.finish(Sim.newVolley(Board.shot(board, math.random(-1000, 1000))))
+			local try = Sim.finish(Sim.newVolley(Board.shot(board, math.random(-1000, 1000), math.random(0, Sim.PHASES - 1))))
 			local score = 0
 			for i, rock in try.rocks do
 				score += (board.rocks[i].hp - rock.hp) / rock.max * rock.y

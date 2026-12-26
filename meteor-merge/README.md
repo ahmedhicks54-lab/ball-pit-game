@@ -1,4 +1,4 @@
-# Meteor Merge (working title), version 3
+# Meteor Merge (working title), version 4
 
 An endless drop, bounce and merge game for Roblox. Aim, let go, and a few
 numbered balls bounce through tough numbered blocks. They roll home through the
@@ -7,7 +7,7 @@ shot. The run lasts until they reach the top and you don't save it.
 
 ## Open and test it
 
-1. Open `MeteorMerge-v3.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
+1. Open `MeteorMerge-v4.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
 2. Press **Play** (F5). Drag on the board to aim, let go to fire.
 3. For the phone layout: **Test > Device**, pick a phone, turn it upright.
 4. For two players: **Test > Clients and Servers**, 2 players, Start. Then
@@ -35,7 +35,7 @@ fresh each time.
   through each other until they are in the tube.
 - **Damage is your score.** A ball takes its number off a block with every hit.
 - **Blocks** come in many shapes. Some hide a ball chest, a star shard or a power-up.
-  Every 8 rows or so a big one comes: a giant star that slides, a capsule that shrinks,
+  Every 8 rows or so a big one comes: a giant star that never stops sliding, a capsule that shrinks,
   a boulder, or a wall of slabs.
 - **Missile block**: all one colour. It flies off after 2 shots, so break it first.
 - **Deep Blocks**: now and then the blocks turn into long 3D stacks for a few

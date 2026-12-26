@@ -55,6 +55,8 @@ local hint: BillboardGui? = nil
 
 -- Camera -----------------------------------------------------------------------------
 
+local placeBackdrop: (Camera, number) -> ()
+
 -- Puts the camera where the board lands exactly on the Hud's canvas.
 local function frameBoard(view: BoardView.BoardView, dt: number)
 	local camera = Workspace.CurrentCamera
@@ -84,18 +86,46 @@ local function frameBoard(view: BoardView.BoardView, dt: number)
 	local tilt = CFrame.Angles(math.rad(-PITCH - (DEEP_PITCH - PITCH) * lean), 0, 0)
 	tilt = CFrame.Angles(0, math.rad(-yaw), 0) * tilt
 	camera.CFrame = view.home * CFrame.new(x, y, 0) * tilt * CFrame.new(-offX, offY, distance)
+	placeBackdrop(camera, distance)
 end
 
--- A calm wall behind your own board, so the plaza doesn't distract.
+-- Only the box itself is on screen while you play: the plaza, its floor and the
+-- other boards are hidden on this device, and a calm wall fills the picture.
+local BOX = { Field = true, Wall = true, Rim = true, Joint = true, Trough = true, Door = true }
+local plazaHidden = false
+
+local function hidePiece(thing: Instance)
+	local view = Boards.own
+	local mine = view ~= nil and thing:FindFirstAncestor("Board" .. view.slot) ~= nil
+	if thing:IsA("BasePart") then
+		local keep = mine and BOX[thing.Name]
+		thing.LocalTransparencyModifier = if plazaHidden and not keep then 1 else 0
+	elseif thing:IsA("SurfaceGui") then
+		local parent = thing.Parent
+		thing.Enabled = not plazaHidden or (mine and parent ~= nil and parent.Name == "Field")
+	end
+end
+
+local function hidePlaza(on: boolean)
+	plazaHidden = on
+	Boards.showOthers(not on)
+	local world = Workspace:FindFirstChild("World")
+	if world then
+		for _, thing in world:GetDescendants() do
+			hidePiece(thing)
+		end
+	end
+end
+
 local function setBackdrop(view: BoardView.BoardView, on: boolean)
 	if on and not backdrop then
-		local wall = Prism.part("Part", Vector3.new(460, 110, 1), Color3.fromRGB(64, 40, 160))
+		local wall = Prism.part("Part", Vector3.new(100, 100, 1), Color3.fromRGB(64, 40, 160))
+		wall.Name = "Backdrop"
 		wall.Transparency = 1
-		wall.CFrame = view.home * CFrame.new(Layout.BOARD_WIDTH / 2, Layout.BOARD_HEIGHT / 2, -14)
 		local surface = Instance.new("SurfaceGui")
 		surface.Face = Enum.NormalId.Back
 		surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
-		surface.PixelsPerStud = 4
+		surface.PixelsPerStud = 3
 		surface.LightInfluence = 0
 		local paint = Instance.new("Frame")
 		paint.Size = UDim2.fromScale(1, 1)
@@ -112,6 +142,22 @@ local function setBackdrop(view: BoardView.BoardView, on: boolean)
 	if backdrop then
 		backdrop.Parent = if on then view.folder else nil
 	end
+	hidePlaza(on)
+end
+
+-- The wall always faces the camera, so it fills the screen at every angle.
+function placeBackdrop(camera: Camera, distance: number)
+	local wall = backdrop
+	if not wall then
+		return
+	end
+	local far = distance + 45
+	local tall = math.ceil(2 * far * math.tan(math.rad(FIELD_OF_VIEW / 2)) * 1.04)
+	local wide = math.ceil(tall * camera.ViewportSize.X / camera.ViewportSize.Y)
+	if wall.Size.X ~= wide or wall.Size.Y ~= tall then
+		wall.Size = Vector3.new(wide, tall, 1)
+	end
+	wall.CFrame = camera.CFrame * CFrame.new(0, 0, -far)
 end
 
 local function setControls(on: boolean)
@@ -165,7 +211,7 @@ local function showDots(view: BoardView.BoardView)
 	if not snapshot then
 		return
 	end
-	local path = Sim.preview(snapshot.rocks, aim, DOTS, 5)
+	local path = Sim.preview(snapshot.rocks, aim, math.floor(view.phase), DOTS, 6)
 	for i = 1, DOTS do
 		local dot = dots[i]
 		if not dot then
@@ -240,8 +286,9 @@ local function fire()
 		hint:Destroy()
 		hint = nil
 	end
-	FireRemote:FireServer(aim, snapshot.turn)
-	view:shoot(aim)
+	local phase = math.floor(view.phase)
+	FireRemote:FireServer(aim, snapshot.turn, phase)
+	view:shoot(aim, phase)
 	Hud.setDamage(0)
 	hideDots()
 end
@@ -340,7 +387,8 @@ local function addHint(view: BoardView.BoardView)
 	hint = gui
 end
 
-local function onOwnBoard(view: BoardView.BoardView)
+local function onOwnBoard()
+	local view = Boards.own :: BoardView.BoardView
 	local function showBoard()
 		local snapshot = view.snapshot :: Types.Snapshot
 		Hud.setBoard(snapshot)
@@ -404,6 +452,12 @@ function Play.start()
 		end
 	end
 	Boards.OwnReady:Connect(onOwnBoard)
+	-- Boards that get built, or stream in, while you play
+	Workspace:WaitForChild("World").DescendantAdded:Connect(function(thing)
+		if plazaHidden then
+			hidePiece(thing)
+		end
+	end)
 	UserInputService.InputBegan:Connect(onBegan)
 	UserInputService.InputChanged:Connect(onChanged)
 	UserInputService.InputEnded:Connect(onEnded)

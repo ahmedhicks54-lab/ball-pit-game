@@ -134,21 +134,39 @@ function WorldBuilder.ensureBoard(slot: number)
 		{ -out, 1.35, 0 }, { -out, H + out, 1.9 }, { W + out, H + out, 1.9 }, { W + out, slope - out, 1.7 }, { -0.9, -out - 0.08, 0 },
 	}), 1.3, FIELD_Z, 1, 1.5)
 
-	-- The floor of the tray: a gradient on an invisible plate, so its corners are round
-	local plate = part(folder, "Field", Vector3.new((W + out * 2) * S, (H + out * 2) * S, 0.2), at * CFrame.new(W / 2 * S, H / 2 * S, FIELD_Z), NIGHT)
-	plate.Transparency = 1
-	local field = Instance.new("Frame")
-	field.Size = UDim2.fromScale(1, 1)
-	field.BorderSizePixel = 0
+	-- Behind the little door the left side is closed too, so nothing behind the
+	-- box shows through.
+	part(folder, "Wall", Vector3.new(1.3, (1.35 + out + 0.3) * S, -1.4 - FIELD_Z),
+		at * CFrame.new(-out * S, (1.35 - out - 0.3) / 2 * S, (FIELD_Z - 1.4) / 2), RIM_SIDE)
+	-- The back of the tray: a gradient on an invisible plate, so its corners are
+	-- round. It ends where the sloping floor is highest.
+	local function field(left: number, right: number, low: number, high: number, z: number): Frame
+		local plate = part(folder, "Field", Vector3.new((right - left) * S, (high - low) * S, 0.2),
+			at * CFrame.new((left + right) / 2 * S, (low + high) / 2 * S, z), NIGHT)
+		plate.Transparency = 1
+		local paint = Instance.new("Frame")
+		paint.Size = UDim2.fromScale(1, 1)
+		paint.BorderSizePixel = 0
+		paint.BackgroundColor3 = FIELD_LOW
+		paint.Parent = surface(plate, Enum.NormalId.Back)
+		return paint
+	end
+	local back = field(-out, W + out, slope - out, H + out, FIELD_Z)
 	local corner = Instance.new("UICorner")
 	corner.CornerRadius = UDim.new(0, 100)
-	corner.Parent = field
+	corner.Parent = back
 	local gradient = Instance.new("UIGradient")
 	gradient.Color = ColorSequence.new(FIELD_TOP, FIELD_LOW)
 	gradient.Rotation = 90
-	gradient.Parent = field
-	field.BackgroundColor3 = Color3.new(1, 1, 1)
-	field.Parent = surface(plate, Enum.NormalId.Back)
+	gradient.Parent = back
+	back.BackgroundColor3 = Color3.new(1, 1, 1)
+	-- Below that, narrow strips follow the slope down to the door.
+	local STRIPS = 6
+	local wide = (W - 1 + out) / STRIPS
+	for i = 0, STRIPS - 1 do
+		local left = -out + i * wide
+		field(left, left + wide, (left + 0.9) * Sim.SLOPE - out - 0.08, slope - out + 1.8, FIELD_Z - 0.15)
+	end
 
 	-- The ball tube: a trough with a rail on its outer side
 	local X, Y, R = Layout.TUBE_X, Layout.TUBE_Y, Layout.TUBE_TURN

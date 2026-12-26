@@ -101,9 +101,11 @@ menuButton(10.6, "gear", Ui.VIOLET, "settings")
 
 local RIGHT = Enum.TextXAlignment.Right
 local totalLabel = Ui.bold({
+	Name = "Score",
 	AnchorPoint = Vector2.new(1, 0.5), Position = at(11.4, TOP + 1.95), Size = size(5.5, 0.7), TextXAlignment = RIGHT, TextWrapped = false, Text = "0", Parent = canvas,
 }, 24)
 local shotLabel = Ui.bold({
+	Name = "Combo",
 	AnchorPoint = Vector2.new(1, 0.5), Position = at(11.4, TOP + 1.15), Size = size(6.5, 1.1), TextXAlignment = RIGHT, TextWrapped = false, Text = "", Parent = canvas,
 }, 44, 3)
 local shotCaption = Ui.bold({

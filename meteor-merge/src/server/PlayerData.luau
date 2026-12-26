@@ -70,7 +70,9 @@ PlayerData.SaveFailed = saveFailedEvent.Event -- fires (player, message)
 PlayerData.lastError = "" :: string
 
 local loadedEvent = Instance.new("BindableEvent")
-PlayerData.Loaded = loadedEvent.Event -- fires (player, profile)
+-- Fires (player). Use PlayerData.get for the profile: Roblox would hand over a
+-- copy of a table, and changes to a copy never get saved.
+PlayerData.Loaded = loadedEvent.Event
 
 local jobId = if game.JobId ~= "" then game.JobId else "studio-" .. tostring(math.random(1, 1e9))
 
@@ -430,7 +432,7 @@ local function onPlayerAdded(player: Player)
 	end
 	local profile: Profile = { player = player, key = key, data = data, saving = false, released = false }
 	profiles[player] = profile
-	loadedEvent:Fire(player, profile)
+	loadedEvent:Fire(player)
 end
 
 function onPlayerRemoving(player: Player)

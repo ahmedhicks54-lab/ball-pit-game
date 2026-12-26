@@ -17,7 +17,7 @@ Rules.LATE_GROWTH = 1.045
 
 function Rules.rockHp(row: number): number
 	local r = math.min(row, Rules.CURVE_ROWS)
-	local hp = 4.2 * r + 0.155 * r * r
+	local hp = 3.9 * r + 0.125 * r * r
 	return math.min(hp * Rules.LATE_GROWTH ^ math.max(0, row - Rules.CURVE_ROWS), 1e290)
 end
 
