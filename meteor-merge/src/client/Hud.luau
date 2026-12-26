@@ -337,6 +337,7 @@ end
 -- Refresh ------------------------------------------------------------------------------------------------------------
 
 local liftBlocked = false
+local bombReady = false
 
 function Hud.setBoard(board: Types.Snapshot)
 	totalLabel.Text = Format.long(board.score)
@@ -347,12 +348,10 @@ function Hud.setBoard(board: Types.Snapshot)
 	for _, rock in board.rocks do
 		top = math.max(top, rock.y)
 	end
-	danger = board.ring == 0 and top >= Sim.DANGER_Y - 0.1
+	danger = top >= Sim.DANGER_Y - 0.1
 	glow.Visible = danger and not Hud.walking
-	liftBlocked = board.ring > 0 or top + Sim.ROW * Rules.LIFT_ROWS >= Sim.DEAD_Y
-	if board.ring > 0 then
-		Hud.announce(`Star ring: {board.ring} shot{if board.ring == 1 then "" else "s"}`)
-	end
+	liftBlocked = top + Sim.ROW * Rules.LIFT_ROWS >= Sim.DEAD_Y
+	bombReady = board.bomb > 0
 	Hud.refresh()
 end
 
@@ -379,7 +378,12 @@ function Hud.refresh()
 		local amount = state.items[item.id]
 		local button = itemButtons[item.id]
 		button.label.Text = if amount > 0 then tostring(amount) else "+"
-		button.paint(if item.id == "lift" and liftBlocked then Ui.GREY else Ui.MINT)
+		if item.id == "bomb" and bombReady then
+			button.label.Text = "ON"
+			button.paint(Ui.CORAL)
+		else
+			button.paint(if item.id == "lift" and liftBlocked then Ui.GREY else Ui.MINT)
+		end
 	end
 	showQuest(state)
 end

@@ -45,7 +45,7 @@ local function play(seed: number, tries: number, usesItems: boolean)
 		end
 		items[id] -= 1
 		used += 1
-		got(Board.use(board, id, math.random))
+		Board.use(board, id, math.random)
 		return true
 	end
 	while shots < MAX_SHOTS do
@@ -110,9 +110,10 @@ local function play(seed: number, tries: number, usesItems: boolean)
 end
 
 local kinds: any = {
-	casual = { 1, true },
+	random = { 1, true },
+	casual = { 2, true },
 	careful = { 6, true },
-	noitems = { 1, false },
+	noitems = { 2, false },
 }
 local kind, seed, runs = ...
 local function report(name: string, first: number, count: number)

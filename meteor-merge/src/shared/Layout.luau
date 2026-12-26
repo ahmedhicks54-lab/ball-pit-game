@@ -20,6 +20,7 @@ Layout.RING_GAP = 110
 Layout.BASE_HEIGHT = 6 -- the bottom of the board above the floor
 Layout.FLOOR_Y = 0
 Layout.FIELD_Z = -5.4 -- how deep the tray is, in studs
+Layout.DEEP_Z = -11.4 -- and while there are deep blocks on it
 
 -- The ball tube: up the left side, round the corner, along the top to the
 -- launcher (units).

@@ -58,6 +58,7 @@ export type Snapshot = {
 	score: number,
 	over: boolean,
 	ring: number,
+	bomb: number,
 	drop: number,
 	prize: number,
 	skin: string,

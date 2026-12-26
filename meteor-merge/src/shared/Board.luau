@@ -23,7 +23,8 @@ export type Board = {
 	score: number,
 	top: number, -- biggest ball level made this run
 	over: boolean,
-	ring: number, -- shots left at the bonus star ring (0 = normal play)
+	ring: number, -- 1 while a star ring has just appeared
+	bomb: number, -- 1: the next first ball carries a bomb; 2: and it is saving the run
 	big: number, -- the row that brings the next big block
 	deep: number, -- the row that turns the board into deep stacks
 	nextId: number,
@@ -171,29 +172,30 @@ local function nextRow(board: Board, random: Random, rich: boolean?)
 		local j = random(1, i)
 		spots[i], spots[j] = spots[j], spots[i]
 	end
-	local count = if #spots == 5 then random(3, 4) else random(2, 4)
-	if rich then
-		count = 4
-	end
+	-- Two or three blocks a row leave lanes to aim through; four is rare.
+	local chance = random()
+	local count = if rich then 4 elseif chance < Rules.ROW_OF_TWO then 2 elseif chance < 1 - Rules.ROW_OF_FOUR then 3 else 4
 	for i = 1, count do
-		small(board, spots[i], random, rich)
+		-- Never quite in line, so every gap is a bit different
+		small(board, spots[i] + (random() - 0.5) * Rules.CROOKED, random, rich)
 	end
 end
 
--- The bonus after a perfect clear: a circle of tough stars that give a lot.
+-- The bonus after a perfect clear: a circle of tough stars that give a lot. It
+-- starts at the bottom and climbs like everything else, with new rows under it.
 local RING_X = { 0, 1.9, 3.1, 3.1, 1.9, 0, -1.9, -3.1, -3.1, -1.9 }
-local RING_Y = { 3.3, 2.7, 1, -1, -2.7, -3.3, -2.7, -1, 1, 2.7 }
+local RING_Y = { 2.9, 2.3, 0.9, -0.9, -2.3, -2.9, -2.3, -0.9, 0.9, 2.3 }
 local RING_GIFTS = { Sim.BALLS, 0, Sim.SHARD, Sim.ONE_BALL, 0, Sim.ITEM, Sim.ONE_BALL, 0, Sim.SHARD, 0 }
 
 local function starRing(board: Board)
 	local hp = Rules.rockHp(board.row) * Rules.RING_HP
 	for i, x in RING_X do
-		local rock = add(board, Shapes.STAR, 5 + x, 9 + RING_Y[i], hp)
+		local rock = add(board, Shapes.STAR, 5 + x, FIRST_Y + 2.9 + RING_Y[i], hp)
 		if RING_GIFTS[i] > 0 then
 			rock.c = RING_GIFTS[i]
 		end
 	end
-	board.ring = Rules.RING_SHOTS
+	board.ring = 1
 end
 
 -- The blocks stretch out into deep, colourful stacks.
@@ -227,7 +229,7 @@ function Board.highest(board: Board): number
 end
 
 local function checkOver(board: Board)
-	board.over = board.ring == 0 and Board.highest(board) >= Sim.DEAD_Y
+	board.over = board.bomb ~= 2 and Board.highest(board) >= Sim.DEAD_Y
 end
 
 local function changed(board: Board, random: Random)
@@ -290,25 +292,26 @@ function Board.new(random: Random): Board
 		top = Rules.FIRST_BALLS[#Rules.FIRST_BALLS],
 		over = false,
 		ring = 0,
+		bomb = 0,
 		big = Rules.BIG_FIRST,
 		deep = Rules.DEEP_FIRST,
 		nextId = 1,
 		prize = 0,
 	}
-	for _, sizes in Rules.FIRST_ROWS do
+	for _, blocks in Rules.FIRST_ROWS do
 		board.row += 1
 		rise(board, ROW)
-		for i, x in places(if #sizes == 5 then 2 else 1) do
-			dress(add(board, Shapes.SQUARE, x, FIRST_Y, sizes[i]), random)
+		for _, block in blocks do
+			dress(add(board, Shapes.SQUARE, block[1], FIRST_Y, block[2]), random)
 		end
 	end
 	-- The very first chest is always there, so everyone sees one right away.
-	board.rocks[7].c = Sim.BALLS
+	board.rocks[5].c = Sim.BALLS
 	return board
 end
 
 function Board.shot(board: Board, aim: number): Sim.Shot
-	return { balls = board.balls, rocks = board.rocks, seed = board.seed, aim = aim, drop = Board.drop(board) }
+	return { balls = board.balls, rocks = board.rocks, seed = board.seed, aim = aim, drop = Board.drop(board), bomb = board.bomb > 0 }
 end
 
 export type Outcome = {
@@ -344,24 +347,23 @@ function Board.advance(board: Board, v: Sim.Volley, random: Random): Outcome
 	end
 	board.rocks = rocks
 
-	if board.ring > 0 then
-		-- Nothing climbs while the stars are out.
-		board.ring -= 1
-		if #rocks == 0 or board.ring == 0 then
-			board.ring = 0
-			board.rocks = {}
+	local saving = board.bomb == 2
+	local afterRing = board.ring > 0
+	board.bomb, board.ring = 0, 0
+	if #rocks == 0 then
+		if afterRing then
 			for _ = 1, 3 do
 				nextRow(board, random)
 			end
+		else
+			starRing(board)
+			outcome.cleared = true
 		end
-	elseif #rocks == 0 then
-		starRing(board)
-		outcome.cleared = true
-	else
+	elseif not saving then
 		-- An almost empty board gets more than one row.
 		local rows = 1
-		if #rocks <= 3 and Board.highest(board) < FIRST_Y + ROW * 2.5 then
-			rows = random(1, 3)
+		if #rocks <= 2 and Board.highest(board) < FIRST_Y + ROW * 2.5 then
+			rows = 2
 		end
 		for _ = 1, rows do
 			nextRow(board, random)
@@ -392,6 +394,23 @@ function Board.give(board: Board, levels: { number }, random: Random)
 	changed(board, random)
 end
 
+-- Where the press would put every block. Each block can be squashed only once,
+-- so the board never turns into one solid lump.
+local function pressed(board: Board): { [Sim.Rock]: number }
+	local order = table.clone(board.rocks)
+	table.sort(order, function(a: Sim.Rock, b: Sim.Rock): boolean
+		return if a.y == b.y then a.id < b.id else a.y < b.y
+	end)
+	local heights: { [Sim.Rock]: number } = {}
+	local before, y = FIRST_Y - 1, FIRST_Y - 1
+	for _, rock in order do
+		y += (rock.y - before) * (if rock.f == 1 then 0.5 else 1)
+		before = rock.y
+		heights[rock] = y
+	end
+	return heights
+end
+
 -- Power-ups ---------------------------------------------------------------------
 
 -- Why a power-up can't be used right now, or nil if it can.
@@ -402,8 +421,8 @@ function Board.blocked(board: Board, id: string): string?
 	if id == "sort" then
 		return if #board.balls < 2 then "You need at least two balls for that!" else nil
 	end
-	if board.ring > 0 then
-		return "Save it! The star ring can't hurt you."
+	if id == "bomb" then
+		return if board.bomb > 0 then "Your bomb is ready. Take your shot!" else nil
 	end
 	local top = Board.highest(board)
 	if top == 0 then
@@ -412,52 +431,46 @@ function Board.blocked(board: Board, id: string): string?
 	if id == "lift" and top + ROW * Rules.LIFT_ROWS >= Sim.DEAD_Y then
 		return "No room! Your blocks are too close to the top."
 	end
-	if id == "press" and top < FIRST_Y + 0.5 then
-		return "Your blocks are already at the bottom!"
+	if id == "press" then
+		if top < FIRST_Y + 0.5 then
+			return "Your blocks are already at the bottom!"
+		end
+		local after = 0
+		for _, y in pressed(board) do
+			after = math.max(after, y)
+		end
+		if after > top - ROW * 0.4 or (board.over and after >= Sim.DEAD_Y) then
+			return "Your blocks are squashed already. A Nova Bomb would help!"
+		end
 	end
 	return nil
 end
 
-export type ItemResult = { broken: number, shards: number, items: number, chests: number }
-
 -- Uses a power-up. Check Board.blocked first.
-function Board.use(board: Board, id: string, random: Random): ItemResult
-	local result: ItemResult = { broken = 0, shards = 0, items = 0, chests = 0 }
+function Board.use(board: Board, id: string, random: Random)
 	if id == "bomb" then
-		local limit = Board.highest(board) - ROW * (Rules.BOMB_ROWS - 0.5)
-		local kept, balls = {}, {}
-		for _, rock in board.rocks do
-			if rock.y < limit then
-				table.insert(kept, rock)
-				continue
-			end
-			result.broken += 1
-			board.score = math.min(board.score + rock.hp, 1e300)
-			if rock.c == Sim.SHARD then
-				result.shards += 1
-			elseif rock.c == Sim.ITEM then
-				result.items += 1
-				result.chests += 1
-			elseif rock.c then
-				result.chests += 1
-				for _ = 1, Sim.ballsInside(rock, random()) do
-					table.insert(balls, Sim.lootLevel(Board.drop(board), random()))
+		-- The next first ball carries it. If the run was over you get one shot to
+		-- save it, and nothing climbs after that shot.
+		board.bomb = if board.over then 2 else 1
+	elseif id == "press" then
+		local heights = pressed(board)
+		for _, mark in board.marks do
+			-- A marker stays just above the block it was above.
+			local under: Sim.Rock? = nil
+			for _, rock in board.rocks do
+				if rock.y <= mark.y and (not under or rock.y > under.y) then
+					under = rock
 				end
 			end
+			if under then
+				mark.y = heights[under] + (mark.y - under.y) * 0.5
+			end
 		end
-		board.rocks = kept
-		Board.give(board, balls, random)
-		if #kept == 0 then
-			nextRow(board, random)
-		end
-	elseif id == "press" then
-		local base = FIRST_Y - 1
-		for _, rock in board.rocks do
-			rock.y = base + (rock.y - base) * 0.5
-			rock.f = math.max(rock.f * 0.55, 0.3)
-		end
-		for _, mark in board.marks do
-			mark.y = base + (mark.y - base) * 0.5
+		for rock, y in heights do
+			rock.y = y
+			if rock.f == 1 then
+				rock.f = 0.55
+			end
 		end
 	elseif id == "lift" then
 		for _ = 1, Rules.LIFT_ROWS do
@@ -470,7 +483,6 @@ function Board.use(board: Board, id: string, random: Random): ItemResult
 		settle(board, topBefore)
 	end
 	changed(board, random)
-	return result
 end
 
 return Board

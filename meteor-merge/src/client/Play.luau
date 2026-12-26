@@ -30,7 +30,9 @@ local ActionRemote = Remotes:WaitForChild("Action") :: RemoteEvent
 
 local S = Layout.SCALE
 local FIELD_OF_VIEW = 30
-local TILT = CFrame.Angles(math.rad(-4), math.rad(-5), 0) -- see the board a little from above and the side
+local PITCH, YAW = 4, 5 -- degrees: see the board a little from above and the side
+local DEEP_PITCH, DEEP_YAW = 13, -25 -- the whole box swings round to the other side while it holds deep blocks
+local SWAY = 2.5 -- and keeps moving a little
 local DOTS = 30
 local LOST_AFTER = 8 -- seconds to wait for the server before asking again
 
@@ -46,12 +48,15 @@ local dots: { Part } = {}
 local target: BasePart? = nil -- the crosshair
 local backdrop: BasePart? = nil
 local dotsShown = 0
+local lean = 0 -- 0 is straight, 1 is swung round for deep blocks
+local sway = 0
+local swayAt = 0
 local hint: BillboardGui? = nil
 
 -- Camera -----------------------------------------------------------------------------
 
 -- Puts the camera where the board lands exactly on the Hud's canvas.
-local function frameBoard(view: BoardView.BoardView)
+local function frameBoard(view: BoardView.BoardView, dt: number)
 	local camera = Workspace.CurrentCamera
 	if not camera then
 		return
@@ -70,15 +75,23 @@ local function frameBoard(view: BoardView.BoardView)
 	local offY = ((area.Min.Y + area.Max.Y) / 2 + inset.Y - screen.Y / 2) / pixels
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.FieldOfView = FIELD_OF_VIEW
-	camera.CFrame = view.home * CFrame.new(x, y, 0) * TILT * CFrame.new(-offX, offY, distance)
+	local deep = view:isDeep()
+	lean += ((if deep then 1 else 0) - lean) * (1 - math.exp(-dt * 3.5))
+	sway += ((if deep and not aiming then 1 else 0) - sway) * (1 - math.exp(-dt * 3))
+	swayAt += dt * sway -- stands still under your finger
+	view:setDepth(Layout.FIELD_Z + (Layout.DEEP_Z - Layout.FIELD_Z) * lean)
+	local yaw = YAW + (DEEP_YAW - YAW) * lean + math.sin(swayAt * 1.1) * SWAY * lean
+	local tilt = CFrame.Angles(math.rad(-PITCH - (DEEP_PITCH - PITCH) * lean), 0, 0)
+	tilt = CFrame.Angles(0, math.rad(-yaw), 0) * tilt
+	camera.CFrame = view.home * CFrame.new(x, y, 0) * tilt * CFrame.new(-offX, offY, distance)
 end
 
 -- A calm wall behind your own board, so the plaza doesn't distract.
 local function setBackdrop(view: BoardView.BoardView, on: boolean)
 	if on and not backdrop then
-		local wall = Prism.part("Part", Vector3.new(400, 90, 1), Color3.fromRGB(64, 40, 160))
+		local wall = Prism.part("Part", Vector3.new(460, 110, 1), Color3.fromRGB(64, 40, 160))
 		wall.Transparency = 1
-		wall.CFrame = view.home * CFrame.new(Layout.BOARD_WIDTH / 2, Layout.BOARD_HEIGHT / 2, -9)
+		wall.CFrame = view.home * CFrame.new(Layout.BOARD_WIDTH / 2, Layout.BOARD_HEIGHT / 2, -14)
 		local surface = Instance.new("SurfaceGui")
 		surface.Face = Enum.NormalId.Back
 		surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
@@ -275,7 +288,7 @@ local function onFrame(dt: number)
 		return
 	end
 	if not Hud.walking then
-		frameBoard(view)
+		frameBoard(view, dt)
 	end
 	-- Fast forward shows up when a shot takes long.
 	Hud.setFast(view.volley ~= nil and (view.seconds > Rules.FAST_AFTER or view.speed > 1), view.speed > 1)

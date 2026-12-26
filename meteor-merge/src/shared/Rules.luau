@@ -17,21 +17,26 @@ Rules.LATE_GROWTH = 1.045
 
 function Rules.rockHp(row: number): number
 	local r = math.min(row, Rules.CURVE_ROWS)
-	local hp = 7 * r + 0.1 * r * r
+	local hp = 4.2 * r + 0.155 * r * r
 	return math.min(hp * Rules.LATE_GROWTH ^ math.max(0, row - Rules.CURVE_ROWS), 1e290)
 end
 
--- The three rows every run starts with (top row first).
+-- The three rows every run starts with (top row first): place and size.
 Rules.FIRST_ROWS = {
-	{ 5, 5, 5, 5 },
-	{ 8, 10, 9, 12, 10 },
-	{ 10, 15, 15, 7 },
+	{ { 2, 5 }, { 5.6, 5 }, { 8.4, 5 } },
+	{ { 1.2, 8 }, { 3.8, 10 }, { 7.4, 12 } },
+	{ { 2.4, 10 }, { 5.8, 15 }, { 8.8, 7 } },
 }
 Rules.FIRST_BALLS = { 1, 2, 3 } -- 2, 4 and 8
 
-Rules.BALL_CHEST = 0.13 -- chance that a block hides balls
-Rules.SHARD = 0.035 -- chance that it hides a star shard
-Rules.ITEM_CHEST = 0.008 -- chance that it hides a power-up
+-- How full the rows are
+Rules.ROW_OF_TWO = 0.45
+Rules.ROW_OF_FOUR = 0.08
+Rules.CROOKED = 0.5 -- how far a block can be out of line
+
+Rules.BALL_CHEST = 0.165 -- chance that a block hides balls
+Rules.SHARD = 0.045 -- chance that it hides a star shard
+Rules.ITEM_CHEST = 0.012 -- chance that it hides a power-up
 Rules.PRISM = 0.05 -- chance of a colour-changing block
 Rules.PRISM_HP = 2.5
 Rules.MISSILE = 0.03 -- chance per block
@@ -53,7 +58,6 @@ Rules.MARK_EVERY = 10 -- a marker with a power-up chest rides up every so many r
 Rules.SHARDS = 5 -- this many open the vault
 
 -- After you clear the whole board: a circle of tough stars.
-Rules.RING_SHOTS = 3
 Rules.RING_HP = 2
 
 -- Balls -----------------------------------------------------------------------
@@ -77,9 +81,9 @@ export type Item = { id: string, name: string, blurb: string, weight: number, re
 
 -- weight: how often a chest gives it. rescue: can save a run that is over.
 Rules.Items = {
-	{ id = "bomb", name = "Nova Bomb", blurb = "Blows up your 3 highest rows", weight = 18, rescue = true },
+	{ id = "bomb", name = "Nova Bomb", blurb = "Your first ball blows up what it hits", weight = 18, rescue = true },
 	{ id = "lift", name = "Block Lift", blurb = "Pushes 2 rows full of chests in from below", weight = 30, rescue = false },
-	{ id = "press", name = "Star Press", blurb = "Squashes every row down to half the height", weight = 26, rescue = true },
+	{ id = "press", name = "Star Press", blurb = "Squashes blocks to half height, once each", weight = 26, rescue = true },
 	{ id = "sort", name = "Orbit Sort", blurb = "Lines up your balls so the matching ones merge", weight = 26, rescue = false },
 } :: { Item }
 
@@ -88,7 +92,6 @@ for _, item in Rules.Items do
 	Rules.ItemById[item.id] = item
 end
 
-Rules.BOMB_ROWS = 3
 Rules.LIFT_ROWS = 2
 Rules.STARTING_ITEMS = { bomb = 1, lift = 1, press = 1, sort = 1 }
 

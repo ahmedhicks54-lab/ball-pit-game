@@ -1,4 +1,4 @@
-# Meteor Merge (working title), version 2
+# Meteor Merge (working title), version 3
 
 An endless drop, bounce and merge game for Roblox. Aim, let go, and a few
 numbered balls bounce through tough numbered blocks. They roll home through the
@@ -7,7 +7,7 @@ shot. The run lasts until they reach the top and you don't save it.
 
 ## Open and test it
 
-1. Open `MeteorMerge-v2.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
+1. Open `MeteorMerge-v3.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
 2. Press **Play** (F5). Drag on the board to aim, let go to fire.
 3. For the phone layout: **Test > Device**, pick a phone, turn it upright.
 4. For two players: **Test > Clients and Servers**, 2 players, Start. Then
@@ -31,26 +31,32 @@ fresh each time.
 
 - You start with three balls: 2, 4 and 8. There are no stats or upgrades to buy.
   Your balls get stronger only by merging.
+- **Aim matters.** Rows have gaps, walls are slippery instead of bouncy, and balls pass
+  through each other until they are in the tube.
 - **Damage is your score.** A ball takes its number off a block with every hit.
 - **Blocks** come in many shapes. Some hide a ball chest, a star shard or a power-up.
   Every 8 rows or so a big one comes: a giant star that slides, a capsule that shrinks,
   a boulder, or a wall of slabs.
 - **Missile block**: all one colour. It flies off after 2 shots, so break it first.
-- **Deep Blocks**: now and then the blocks turn into long 3D stacks for a few rows.
-- **Clear the board**: a ring of tough stars appears for 3 shots and pays extra.
+- **Deep Blocks**: now and then the blocks turn into long 3D stacks for a few
+  rows, and the whole box swings round to show how deep they are.
+- **Clear the board**: a ring of tough stars appears at the bottom and pays extra. It
+  climbs with new rows under it.
 - **Star shards**: 5 of them open the vault, with balls, a power-up and sometimes a ball skin.
 - **New biggest ball**: stop the dial to win an extra ball.
 - **Row markers**: every 10 rows one rides up with a power-up chest.
-- **Power-ups** (one of each to start): Nova Bomb (3 highest rows), Block Lift (more blocks
-  slide in under yours), Star Press (squashes the rows to half the height), Orbit Sort (lines
-  up equal balls so they merge). The Bomb and the Press can save a run that is about to end.
+- **Power-ups** (one of each to start): Nova Bomb (your first ball blows up the
+  blocks where it hits), Block Lift (more blocks
+  slide in under yours), Star Press (squashes blocks to half their height, once each), Orbit Sort (lines
+  up equal balls so they merge). The Bomb and the Press can save a run: with the
+  Bomb you get one shot to clear the top, and nothing climbs after it.
 - **Daily tasks, goals and a league** give more power-ups and something to come back for.
 
 ## Changing the balance
 
 Every number is in `src/shared/Rules.luau`. Then run the bot with the
 [Luau CLI](https://github.com/luau-lang/luau/releases) to see how long runs last
-(`casual`, `careful` or `noitems`, then a seed and the number of runs):
+(`random`, `casual`, `careful` or `noitems`, then a seed and the number of runs):
 
 ```
 luau -O2 --codegen tools/Pacing.luau -a casual 1 7

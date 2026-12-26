@@ -5,7 +5,7 @@
 	Sim: the whole ball game as plain maths, with no Roblox parts in it.
 
 	One "volley" is one shot: every ball launches in turn, bounces off blocks
-	and other balls, drops to the floor and rolls to the door on the left. The
+	(never off other balls), slides down the walls to the floor and rolls to the door on the left. The
 	same code runs in three places and gives the same answer:
 	  * on your own device, so the shot starts the moment you let go,
 	  * on the server, which decides what really happened (the player only ever
@@ -51,15 +51,15 @@ local DT = 1 / Sim.STEPS_PER_SECOND
 local GRAVITY = 27
 local LAUNCH_SPEED = 27
 local LAUNCH_GAP = 9 -- steps between balls
-local WALL_BOUNCE = 0.88
+local WALL_BOUNCE = 0.1 -- walls are slippery: a ball that hits one just slides down it
 local ROCK_BOUNCE = 0.78
-local FLOOR_BOUNCE = 0.42
 local MIN_REBOUND = 8.5 -- blocks always kick balls away, so nothing comes to rest
 local MAX_SPEED = 32
 local ROLL_START, ROLL_MAX, ROLL_PULL = 6, 20, 30
 local MAX_STEPS = 120 * 12 -- after this every ball drops straight to the floor
 local SLIDE = 2.2 -- speed of the giant star
 local BLAST = 3.2 -- reach of a missile's explosion
+local BOMB_BLAST = 3.2 -- and of a Nova Bomb's
 
 export type Rock = {
 	id: number,
@@ -88,6 +88,7 @@ export type Ball = {
 	state: number, -- 0 waiting, 1 flying, 2 rolling to the door, 3 gone
 	ghost: boolean, -- out of time: falls past the blocks
 	loot: boolean, -- fell out of a block
+	bomb: boolean, -- carries a Nova Bomb: the first thing it touches blows up
 }
 
 type Body = { rock: Rock, corners: Shapes.Outline, far: number, cos: number, sin: number }
@@ -98,6 +99,7 @@ export type Shot = {
 	seed: number,
 	aim: number,
 	drop: number, -- smallest ball that chests pour out
+	bomb: boolean, -- the first ball carries a Nova Bomb
 }
 
 export type Volley = {
@@ -164,7 +166,7 @@ function Sim.newVolley(shot: Shot): Volley
 	for i, level in shot.balls do
 		balls[i] = {
 			id = i, level = level, x = Sim.LAUNCH_X, y = Sim.LAUNCH_Y, vx = 0, vy = 0,
-			state = 0, ghost = false, loot = false,
+			state = 0, ghost = false, loot = false, bomb = shot.bomb and i == 1,
 		}
 	end
 	return {
@@ -214,6 +216,7 @@ local function pour(v: Volley, rock: Rock, count: number)
 			state = 1,
 			ghost = false,
 			loot = true,
+			bomb = false,
 		}
 		table.insert(v.balls, ball)
 		v.flying += 1
@@ -275,6 +278,21 @@ function hurt(v: Volley, target: Body, damage: number, ball: Ball?)
 	end
 end
 
+-- A Nova Bomb goes off: every block close to the ball is gone.
+local function explode(v: Volley, ball: Ball)
+	ball.bomb = false
+	if v.on then
+		v.on("bomb", ball, nil)
+	end
+	for _, other in table.clone(v.bodies) do
+		local dx, dy = other.rock.x - ball.x, other.rock.y - ball.y
+		local reach = BOMB_BLAST + other.far
+		if dx * dx + dy * dy < reach * reach then
+			hurt(v, other, other.rock.hp, nil)
+		end
+	end
+end
+
 -- Which way and how far to push a ball out of a block (depth 0 = not touching).
 local function touch(target: Body, dx: number, dy: number): (number, number, number)
 	local rock = target.rock
@@ -325,6 +343,9 @@ end
 
 local function collide(v: Volley, ball: Ball, target: Body)
 	local rock = target.rock
+	if rock.hp <= 0 then
+		return -- a blast took it a moment ago
+	end
 	local dx, dy = ball.x - rock.x, ball.y - rock.y
 	local reach = target.far + RADIUS
 	if dx * dx + dy * dy >= reach * reach then
@@ -343,7 +364,11 @@ local function collide(v: Volley, ball: Ball, target: Body)
 		local nudge = (random(v) - 0.5) * 3
 		ball.vx += (rebound - along) * nx - ny * nudge
 		ball.vy += (rebound - along) * ny + nx * nudge
-		hurt(v, target, 2 ^ ball.level, ball)
+		if ball.bomb then
+			explode(v, ball)
+		else
+			hurt(v, target, 2 ^ ball.level, ball)
+		end
 	end
 end
 
@@ -370,13 +395,11 @@ local function fly(v: Volley, ball: Ball)
 	local ground = RADIUS + x * SLOPE
 	if y < ground then
 		y = ground
-		if vy < -9 then
-			vy = -vy * FLOOR_BOUNCE
-			vx = vx * 0.7 - 1.5
-		else
-			ball.state = 2
-			vx = math.min(vx, 0) - ROLL_START
-			vy = 0
+		ball.state = 2
+		vx = math.min(vx, 0) - ROLL_START
+		vy = 0
+		if ball.bomb then
+			explode(v, ball)
 		end
 	end
 	ball.x, ball.y, ball.vx, ball.vy = x, y, vx, vy
@@ -403,33 +426,6 @@ local function roll(v: Volley, ball: Ball)
 		if v.on then
 			v.on("return", ball, nil)
 		end
-	end
-end
-
-local function bump(a: Ball, b: Ball)
-	local dx = b.x - a.x
-	if dx >= RADIUS * 2 or dx <= -RADIUS * 2 then
-		return
-	end
-	local dy = b.y - a.y
-	local d2 = dx * dx + dy * dy
-	if d2 >= RADIUS * RADIUS * 4 or d2 < 1e-9 then
-		return
-	end
-	local d = math.sqrt(d2)
-	local nx, ny = dx / d, dy / d
-	local push = (RADIUS * 2 - d) / 2
-	a.x -= nx * push
-	a.y -= ny * push
-	b.x += nx * push
-	b.y += ny * push
-	local closing = (a.vx - b.vx) * nx + (a.vy - b.vy) * ny
-	if closing > 0 then
-		local impulse = closing * 0.95
-		a.vx -= impulse * nx
-		a.vy -= impulse * ny
-		b.vx += impulse * nx
-		b.vy += impulse * ny
 	end
 end
 
@@ -472,17 +468,6 @@ function Sim.step(v: Volley)
 			fly(v, ball)
 		elseif ball.state == 2 then
 			roll(v, ball)
-		end
-	end
-	for i = 1, #balls - 1 do
-		local a = balls[i]
-		if a.state == 1 then
-			for j = i + 1, #balls do
-				local b = balls[j]
-				if b.state == 1 then
-					bump(a, b)
-				end
-			end
 		end
 	end
 	if v.launched >= v.queue and v.flying <= 0 then

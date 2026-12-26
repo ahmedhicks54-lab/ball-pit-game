@@ -38,12 +38,12 @@ local CHEST_COLORS = {
 	[Sim.ITEM] = Color3.fromRGB(255, 120, 60),
 }
 local BALL_SIZE = Sim.RADIUS * 2 * S
-local RIDE_SPEED = 60 -- board units per second through the tube
+local RIDE_SPEED = 38 -- board units per second through the tube
 local MAX_STEPS_PER_FRAME = 24
 local MERGE_PAUSE = 0.2 -- seconds between merges in the tube
 local POPUPS = 24
 local LAYERS = 6 -- in a deep stack
-local LAYER_STEP = Vector3.new(0.42, 0.36, -0.6)
+local LAYER_STEP = Vector3.new(0, 0, -2) -- straight back; the leaning camera shows the depth
 
 -- Fresh blocks are dark; they heat up and turn pale as they get weak.
 local HEAT = {
@@ -71,6 +71,7 @@ type RockView = {
 	caps: { Piece }, -- pieces that show the block's own colour
 	sides: { Piece }, -- pieces in the darker shade
 	layers: { { Piece } }, -- deep stacks: the layers behind the front one
+	shadow: Piece?,
 	label: TextLabel,
 	carrier: BasePart, -- holds the number
 	x: number,
@@ -86,6 +87,7 @@ type RockView = {
 type BallView = {
 	part: Part,
 	disc: BasePart, -- the light edge behind the ball
+	fuse: { Piece }?, -- carries a Nova Bomb
 	ring: BasePart?, -- big balls are ringed planets
 	label: TextLabel,
 	gui: BillboardGui,
@@ -181,6 +183,9 @@ function BoardView.new(slot: number, isOwn: boolean)
 		seconds = 0, -- how long the shot has been going
 		stepDebt = 0,
 		arrived = 0,
+		riders = {} :: { BallView }, -- balls in the tube, in the order they came home
+		depth = Layout.FIELD_Z, -- how deep the tray is right now
+		tray = nil :: { { part: BasePart, at: CFrame } }?,
 		pending = nil :: Pending?,
 		spark = spark,
 		emitter = emitter,
@@ -372,6 +377,9 @@ local function paintRock(view: RockView, row: number, clock: number)
 end
 
 local function placeRock(self: BoardView, view: RockView)
+	if view.shadow then
+		view.shadow.offset = CFrame.new(0.9, -1.1, self.depth + 0.25) * Prism.FACING
+	end
 	local at = self.home * CFrame.new(view.x, view.y, if view.flash > 0 then 0.5 else 0)
 	for _, piece in view.pieces do
 		piece.part.CFrame = at * piece.offset
@@ -404,7 +412,7 @@ local function showLayers(self: BoardView, view: RockView, quiet: boolean?)
 			piece.part:Destroy()
 		end
 		if not quiet then
-			burst(self, view.x + LAYER_STEP.X * i, view.y + LAYER_STEP.Y * i, STACKS[rock.id % #STACKS + 1][2], 5)
+			burst(self, view.x, view.y, STACKS[rock.id % #STACKS + 1][2], 5)
 		end
 	end
 end
@@ -467,7 +475,9 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 		into(caps)({ part = Prism.cylinder(1.56 * S, 0.5, WHITE), offset = CFrame.new(0, 0, 1.2) * Prism.FACING, color = WHITE })
 	else
 		local material = if rock.k == Shapes.STAR then Enum.Material.Neon else nil
-		Prism.build(corners, S, 2.4, 0, WHITE, nil, into(sides))
+		-- The bricks of a wall reach all the way to the back of the tray
+		local depth = if rock.k == Shapes.SLAB then 1.2 - Layout.DEEP_Z else 2.4
+		Prism.build(corners, S, depth, 1.2 - depth / 2, WHITE, nil, into(sides))
 		Prism.build(smaller(0.84), S, 0.5, 1.2, WHITE, material, into(caps))
 	end
 	if rock.u then
@@ -475,7 +485,7 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 		local stack = STACKS[rock.id % #STACKS + 1]
 		for i = 1, LAYERS - 1 do
 			local layer: { Piece } = {}
-			Prism.build(corners, S, 0.5, -1.2, stack[1]:Lerp(stack[2], i / (LAYERS - 1)), nil, function(piece)
+			Prism.build(corners, S, 1.85, -0.2, stack[1]:Lerp(stack[2], i / (LAYERS - 1)), nil, function(piece)
 				piece.offset = CFrame.new(LAYER_STEP * i) * piece.offset
 				table.insert(pieces, piece)
 				table.insert(layer, piece)
@@ -484,13 +494,16 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 			layers[i] = layer
 		end
 	end
+	local shade: Piece? = nil
 	if self.isOwn then
 		-- A soft shadow on the floor of the tray
 		local far: number = (Shapes.reach(rock))
 		if rock.k ~= Shapes.CAPSULE and rock.k ~= Shapes.SLAB then
 			local shadow = Prism.cylinder(far * 1.9 * S, 0.1, INK)
 			shadow.Transparency = 0.72
-			into(nil)({ part = shadow, offset = CFrame.new(0.9, -1.1, Layout.FIELD_Z + 0.25) * Prism.FACING, color = INK })
+			local piece: Piece = { part = shadow, offset = CFrame.new(), color = INK }
+			shade = piece
+			into(nil)(piece)
 		end
 	end
 
@@ -518,7 +531,7 @@ local function buildRock(self: BoardView, rock: Sim.Rock): RockView
 		twinkle.Parent = pieces[1].part
 	end
 	local view: RockView = {
-		rock = rock, pieces = pieces, caps = caps, sides = sides, layers = layers, label = label, carrier = carrier,
+		rock = rock, pieces = pieces, caps = caps, sides = sides, layers = layers, shadow = shade, label = label, carrier = carrier,
 		x = rock.x * S, y = rock.y * S, goalX = rock.x * S, goalY = rock.y * S,
 		flash = 0, shown = -1, look = lookOf(rock), length = -1,
 	}
@@ -581,7 +594,7 @@ local function setRocks(self: BoardView, snapshot: Types.Snapshot)
 		paintRock(shown, snapshot.row, self.clock)
 	end
 	for _, view in old do
-		if not newRun and view.rock.k == Shapes.MISSILE and view.rock.hp > 0 and before and before.ring == 0 then
+		if not newRun and view.rock.k == Shapes.MISSILE and view.rock.hp > 0 then
 			blastOff(self, view)
 		else
 			dropView(view)
@@ -671,7 +684,33 @@ local function styleBall(view: BallView, skin: Skins.Skin, level: number, parent
 	end
 end
 
+-- The ball that carries a Nova Bomb: dark, with a glowing fuse
+local function setFuse(view: BallView, on: boolean, parent: Instance)
+	local fuse = view.fuse
+	if fuse then
+		for _, piece in fuse do
+			piece.part:Destroy()
+		end
+		view.fuse = nil
+	end
+	if on then
+		view.part.Color = INK
+		view.disc.Color = CORAL
+		local pieces: { Piece } = {
+			{ part = Prism.part("Part", Vector3.new(0.7, 0.5, 0.7), CREAM), offset = CFrame.new(0, 1.05, 0.2), color = CREAM },
+			{ part = Prism.ball(0.75, GOLD, Enum.Material.Neon), offset = CFrame.new(0, 1.6, 0.2), color = GOLD },
+		}
+		for _, piece in pieces do
+			piece.part.Parent = parent
+		end
+		view.fuse = pieces
+	else
+		view.disc.Color = WHITE
+	end
+end
+
 local function dropBall(view: BallView)
+	setFuse(view, false, view.part)
 	view.part:Destroy()
 	view.disc:Destroy()
 	if view.ring then
@@ -701,7 +740,7 @@ local function newBall(self: BoardView, skin: Skins.Skin, level: number, x: numb
 	local disc = Prism.cylinder(BALL_SIZE * 1.14, 0.2, WHITE)
 	disc.Parent = self.folder
 	local view: BallView = {
-		part = p, disc = disc, ring = nil, label = label, gui = gui, trail = trail, level = level,
+		part = p, disc = disc, fuse = nil, ring = nil, label = label, gui = gui, trail = trail, level = level,
 		x = x, y = y, size = BALL_SIZE, along = nil, goal = 0, free = false,
 	}
 	styleBall(view, skin, level, self.folder)
@@ -715,6 +754,11 @@ local function placeBall(self: BoardView, view: BallView)
 	view.disc.CFrame = at * CFrame.new(0, 0, -0.5) * Prism.FACING
 	if view.ring then
 		view.ring.CFrame = at * CFrame.Angles(1.15, 0, 0.35) * CFrame.Angles(0, 0, math.pi / 2)
+	end
+	if view.fuse then
+		for _, piece in view.fuse do
+			piece.part.CFrame = at * CFrame.Angles(0, 0, -0.5) * piece.offset
+		end
 	end
 	if view.part.Size.X ~= view.size then
 		view.part.Size = Vector3.one * view.size
@@ -745,6 +789,7 @@ local function setBalls(self: BoardView, levels: { number })
 		end
 		local view = if pick then table.remove(spare, pick) :: BallView else nil
 		if view then
+			setFuse(view, false, self.folder)
 			styleBall(view, skin, level, self.folder)
 		else
 			view = newBall(self, skin, level, 0, 0);
@@ -831,6 +876,17 @@ local function onSimEvent(self: BoardView, kind: string, a: any, b: any)
 		for i = a.id + 1, volley.queue do
 			self.balls[i].goal = tubePlace(i - a.id)
 		end
+	elseif kind == "bomb" then
+		local ball: Sim.Ball = a
+		local view = self.balls[ball.id]
+		if view then
+			setFuse(view, false, self.folder)
+			styleBall(view, skinOf(self), ball.level, self.folder)
+		end
+		burst(self, ball.x * S, ball.y * S, Color3.fromRGB(255, 170, 60), 40)
+		shockwave(self, ball.x * S, ball.y * S, Color3.fromRGB(255, 170, 90), 8)
+		shockwave(self, ball.x * S, ball.y * S, CREAM, 5)
+		sound(self, "Boss")
 	elseif kind == "loot" then
 		local ball: Sim.Ball = a
 		local view = newBall(self, skinOf(self), ball.level, ball.x, ball.y)
@@ -845,6 +901,7 @@ local function onSimEvent(self: BoardView, kind: string, a: any, b: any)
 			view.free = false
 			view.along = Layout.TUBE_LENGTH
 			view.goal = tubePlace(self.arrived)
+			self.riders[self.arrived] = view
 		end
 	end
 end
@@ -865,6 +922,7 @@ function BoardView.shoot(self: BoardView, aim: number)
 		seed = snapshot.seed,
 		aim = aim,
 		drop = snapshot.drop,
+		bomb = snapshot.bomb > 0,
 	})
 	-- The volley works on copies of the blocks; point our pictures at those.
 	for _, rock in volley.rocks do
@@ -882,6 +940,7 @@ function BoardView.shoot(self: BoardView, aim: number)
 	self.seconds = 0
 	self.stepDebt = 0
 	self.arrived = 0
+	self.riders = {}
 	self.hits = 0
 end
 
@@ -896,6 +955,9 @@ local function show(self: BoardView, snapshot: Types.Snapshot)
 		end
 	end
 	setBalls(self, snapshot.balls)
+	if snapshot.bomb > 0 and self.balls[1] then
+		setFuse(self.balls[1], true, self.folder)
+	end
 end
 
 -- The press comes down on its pole and squashes everything.
@@ -941,18 +1003,7 @@ function BoardView.receive(self: BoardView, message: Types.BoardMessage)
 	end
 	local fx = message.fx
 	if fx == "bomb" then
-		local still: { [number]: boolean } = {}
-		for _, rock in board.rocks do
-			still[rock.id] = true
-		end
-		for _, view in self.rocks do
-			if not still[view.rock.id] then
-				burst(self, view.x, view.y, CORAL, 8)
-				shatter(self, view.x, view.y, colorOf(view.rock, 1, self.clock), 4)
-				shockwave(self, view.x, view.y, Color3.fromRGB(255, 170, 90), ROW)
-				reveal(self, view.rock)
-			end
-		end
+		shockwave(self, Sim.LAUNCH_X * S, Sim.LAUNCH_Y * S, CORAL, 5)
 	elseif fx == "sort" then
 		shockwave(self, Sim.LAUNCH_X * S - 6, Sim.LAUNCH_Y * S, GOLD, 9)
 	elseif fx == "press" then
@@ -1040,6 +1091,13 @@ function BoardView.update(self: BoardView, dt: number)
 		end
 	end
 
+	-- In the tube balls do touch: nobody overtakes the ball in front.
+	for i = 2, #self.riders do
+		local front, view = self.riders[i - 1].along, self.riders[i].along
+		if volley and not self.steps and front and view then
+			self.riders[i].along = math.min(math.max(view, front + Layout.BALL_GAP), Layout.TUBE_LENGTH)
+		end
+	end
 	local riding = false
 	local ease = 1 - math.exp(-dt * 14)
 	for index, view in self.balls do
@@ -1119,6 +1177,53 @@ function BoardView.update(self: BoardView, dt: number)
 				end
 			end
 		end
+	end
+end
+
+-- Blocks with real depth are on the board: deep stacks, or a wall.
+function BoardView.isDeep(self: BoardView): boolean
+	for _, view in self.rocks do
+		if view.rock.u or view.rock.k == Shapes.SLAB then
+			return true
+		end
+	end
+	return false
+end
+
+-- Pushes the back of your own tray further away, so deep blocks fit inside.
+function BoardView.setDepth(self: BoardView, z: number)
+	if math.abs(z - self.depth) < 0.01 then
+		return
+	end
+	local tray = self.tray
+	if not tray then
+		local world = Workspace:FindFirstChild("World")
+		local board = world and world:FindFirstChild("Board" .. self.slot)
+		if not board then
+			return
+		end
+		local found = {}
+		for _, part in board:GetChildren() do
+			if part:IsA("BasePart") and (part.Name == "Field" or part.Name == "Wall") and (part.Name == "Field" or part.Size.Z > 6) then
+				table.insert(found, { part = part, at = part.CFrame })
+			end
+		end
+		self.tray = found
+		tray = found
+	end
+	self.depth = z
+	for _, entry in tray :: { { part: BasePart, at: CFrame } } do
+		local part = entry.part
+		local further = z - Layout.FIELD_Z -- negative
+		if part.Name == "Field" then
+			part.CFrame = entry.at * CFrame.new(0, 0, further)
+		else
+			part.Size = Vector3.new(part.Size.X, part.Size.Y, 1 - z)
+			part.CFrame = entry.at * CFrame.new(0, 0, further / 2)
+		end
+	end
+	for _, view in self.rocks do
+		placeRock(self, view)
 	end
 end
 

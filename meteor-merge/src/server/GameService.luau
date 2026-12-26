@@ -78,6 +78,7 @@ local function snapshot(session: Session): Types.Snapshot
 		score = board.score,
 		over = board.over,
 		ring = board.ring,
+		bomb = board.bomb,
 		drop = Board.drop(board),
 		prize = board.prize,
 		skin = data.skin,
@@ -336,17 +337,14 @@ function Actions.use(session: Session, id: any)
 	end
 	checkDay(data)
 	data.items[id] -= 1
-	local result = Board.use(board, id, roll)
-	local loot = noLoot()
-	giveItems(session, loot, result.items)
-	giveShards(session, loot, result.shards)
+	Board.use(board, id, roll)
+	if id == "bomb" then
+		NotifyRemote:FireClient(session.player, "text", "Bomb loaded! Aim your first ball at the blocks you want gone")
+	end
 	count(data, "used", 1)
-	count(data, "broken", result.broken)
-	count(data, "chests", result.chests)
 	updateRecords(session)
 	sendBoard(session, id)
 	sendState(session)
-	NotifyRemote:FireClient(session.player, "loot", loot)
 end
 
 -- The reward dial for a new biggest ball.
