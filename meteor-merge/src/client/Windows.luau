@@ -160,7 +160,7 @@ end
 function builders.daily()
 	local state = ClientState.state :: any
 	titleLabel.Text = "Daily Gift"
-	note("Come back every day. Miss a day and it starts over.", 26)
+	note("Come back daily. Miss a day and it starts over.", 26)
 	local days = #Rules.Daily
 	local claimed = state.dailyDay % days
 	if state.dailyDay > 0 and claimed == 0 and not state.dailyReady then
@@ -216,7 +216,7 @@ function builders.shop()
 	if focus then
 		titleLabel.Text = `Get {focus.name}s`
 	end
-	note("Power-ups also drop from chests while you play.", 26)
+	note("Power-ups also drop from chests as you play.", 26)
 	for _, product in Monetization.Products do
 		local onlyId, kinds = "", 0
 		for id in product.gives do

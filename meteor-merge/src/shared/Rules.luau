@@ -17,7 +17,7 @@ export type Upgrade = {
 	describe: (level: number) -> string,
 }
 
-Rules.START_BALLS = 5
+Rules.START_BALLS = 7
 
 -- Rocks ----------------------------------------------------------------------
 
@@ -67,9 +67,9 @@ Rules.Upgrades = {
 		icon = "⚡",
 		max = 900,
 		base = 60,
-		growth = 2.2,
+		growth = 2.4,
 		describe = function(_level)
-			return "Every new ball is worth double"
+			return "Doubles every ball, now and later"
 		end,
 	},
 	{

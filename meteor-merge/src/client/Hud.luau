@@ -283,7 +283,7 @@ function Hud.setBoss(hp: number, maxHp: number, seconds: number)
 	bossBar.Visible = hp > 0
 	if hp > 0 then
 		bossFill.Size = UDim2.fromScale(math.clamp(hp / math.max(1, maxHp), 0.04, 1), 1)
-		bossLabel.Text = `☄️ MEGA METEOR  {math.ceil(hp)}  -  {Format.time(seconds)}  -  break rocks to hit it!`
+		bossLabel.Text = `☄️ MEGA METEOR  {math.ceil(hp)} HP   {Format.time(seconds)}`
 	end
 end
 
@@ -409,7 +409,7 @@ end
 local lastScore = 0
 
 function Hud.setBoard(board: Types.Snapshot)
-	waveLabel.Text = if board.ring > 0 then `⭐ STAR RING  ({board.ring})` else `Wave {board.wave}`
+	waveLabel.Text = if board.ring > 0 then `Star ring: {board.ring}` else `Wave {board.wave}`
 	scoreLabel.Text = Format.short(board.score)
 	if board.score > lastScore and lastScore > 0 then
 		Ui.pop(scoreLabel, 1.12)

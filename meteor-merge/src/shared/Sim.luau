@@ -28,7 +28,7 @@ Sim.WIDTH = Sim.COLUMNS * Sim.CELL
 Sim.HEIGHT = Sim.FLOOR + Sim.ROWS * Sim.CELL + 1.5
 Sim.LAUNCH_X = Sim.WIDTH / 2
 Sim.LAUNCH_Y = Sim.HEIGHT - 0.8
-Sim.RADIUS = 0.55
+Sim.RADIUS = 0.62
 Sim.STEPS_PER_SECOND = 120
 Sim.AIM_STEPS = 1000 -- aims are whole numbers from -AIM_STEPS to AIM_STEPS
 Sim.GOLD_PAY = 5 -- how much extra the special rocks pay
@@ -97,7 +97,7 @@ export type Shot = {
 	bounces: number,
 	blast: number, -- air fusion: 0 = balls only bounce off each other, more = they
 	-- also fuse in the air, with a shockwave this wide
-	drop: number, -- level of the balls that chests pour out
+	drop: number, -- smallest ball that chests pour out
 	nova: boolean,
 }
 
@@ -245,7 +245,7 @@ local function pour(v: Volley, rock: Rock, count: number)
 	for _ = 1, count do
 		local ball: Ball = {
 			id = #v.balls + 1,
-			level = v.drop,
+			level = math.min(v.drop + math.floor(random(v) * 3), MAX_LEVEL),
 			x = x,
 			y = y,
 			vx = (random(v) - 0.5) * 14,

@@ -25,7 +25,7 @@ local function play(name: string, seed: number, tries: number, usesItems: boolea
 	end
 	local board = Board.new(gear(), math.random)
 	local runStart, saves, log = 0, 0, {}
-	local turns, seconds, longest = 0, 0, 0
+	local turns, seconds, longest, ballSum, early = 0, 0, 0, 0, 0
 
 	local function openChest()
 		chests += 1
@@ -65,6 +65,10 @@ local function play(name: string, seed: number, tries: number, usesItems: boolea
 		seconds += s
 		longest = math.max(longest, s)
 		turns += 1
+		ballSum += #board.balls
+		if turns == 20 then
+			early = ballSum / turns
+		end
 		time += s / (if best >= Rules.FAST_WAVE then 2 else 1) + AIMING_SECONDS
 		coins += volley.pay * Rules.greed(up.greed) * Rules.starCoins(perks.coins) * Rules.comboBonus(Board.combo(volley))
 		if Board.advance(board, volley, gear(), math.random).cleared then
@@ -129,10 +133,14 @@ local function play(name: string, seed: number, tries: number, usesItems: boolea
 			end
 			coins -= cost;
 			(up :: any)[pick.id] += 1
-			Board.tidy(board, gear())
+			if pick.id == "power" then
+				Board.double(board, gear())
+			else
+				Board.tidy(board, gear())
+			end
 		end
 	end
-	print(`{name} #{seed}: best wave {best} (rocks {string.format("%.1e", Rules.rockHp(best))}), {turns} shots, volley {string.format("%.1f", seconds / turns)}s avg {string.format("%.1f", longest)}s max, {chests} chests, {rings} clears, {saves} rescues, now p{up.power} s{up.slots} b{up.bounce} x{up.blast} e{up.shower} g{up.greed}`)
+	print(`{name} #{seed}: best wave {best} (rocks {string.format("%.1e", Rules.rockHp(best))}), {turns} shots, {string.format("%.1f", ballSum / turns)} balls ({string.format("%.1f", early)} early), volley {string.format("%.1f", seconds / turns)}s avg {string.format("%.1f", longest)}s max, {chests} chests, {rings} clears, {saves} rescues, now p{up.power} s{up.slots} b{up.bounce} x{up.blast} e{up.shower} g{up.greed}`)
 	print("   runs: " .. table.concat(log, " ", 1, math.min(#log, 14)) .. (if board.wave > 1 then `  still going at w{board.wave}` else ""))
 end
 

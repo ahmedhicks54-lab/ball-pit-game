@@ -148,7 +148,7 @@ local function buildRock(rock: Sim.Rock, wave: number, dropColor: Color3): { Pie
 
 	local color = if rock.g then GOLD else toughColor(rock, wave)
 	local material = if rock.g then Enum.Material.Foil else Enum.Material.SmoothPlastic
-	local light = color:Lerp(WHITE, 0.35)
+	local light = color:Lerp(WHITE, 0.2)
 	local k = rock.k
 	if k == Sim.BOX then
 		add("Part", Vector3.new(3.7, 3.7, 2.4), CFrame.new(), color, material)
@@ -439,7 +439,7 @@ end
 local function newBall(self: BoardView, skin: Skins.Skin, level: number, x: number, y: number): BallView
 	local p = newPart("Part", Vector3.one * RACK_SIZE, WHITE) :: Part
 	p.Shape = Enum.PartType.Ball
-	local gui, label = newLabel(p, BALL_SIZE * 1.15, BALL_SIZE * 0.62)
+	local gui, label = newLabel(p, RACK_SIZE * 1.15, BALL_SIZE * 0.62)
 	local trail: Trail? = nil
 	if self.isOwn then
 		local a, b = Instance.new("Attachment"), Instance.new("Attachment")

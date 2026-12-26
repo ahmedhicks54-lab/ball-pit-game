@@ -10,7 +10,8 @@ local Sim = require(ReplicatedStorage.Shared.Sim)
 local Layout = require(ReplicatedStorage.Shared.Layout)
 
 local NIGHT = Color3.fromRGB(34, 26, 84)
-local FIELD = Color3.fromRGB(52, 40, 122)
+local FIELD = Color3.fromRGB(104, 82, 214)
+local LANE = Color3.fromRGB(118, 96, 228)
 local FRAME = Color3.fromRGB(238, 230, 255)
 local TUBE = Color3.fromRGB(110, 235, 220)
 local CORAL = Color3.fromRGB(255, 120, 110)
@@ -95,7 +96,7 @@ function WorldBuilder.ensureBoard(slot: number)
 	for c = 2, Sim.COLUMNS, 2 do
 		local stripe = part(
 			folder, "Lane", Vector3.new(Sim.CELL * Layout.SCALE, H, 0.1),
-			at * CFrame.new((c - 0.5) * Sim.CELL * Layout.SCALE, H / 2, -1.38), Color3.fromRGB(62, 48, 138)
+			at * CFrame.new((c - 0.5) * Sim.CELL * Layout.SCALE, H / 2, -1.38), LANE
 		)
 		stripe.CanCollide = false
 	end
@@ -116,13 +117,19 @@ function WorldBuilder.ensureBoard(slot: number)
 		part(folder, "Line", Vector3.new(2.4, 0.35, 0.2), at * CFrame.new(i * 4 + 2, lineY, -1.3), CORAL, Enum.Material.Neon)
 	end
 
+	-- The launcher
+	local mouth = part(folder, "Launcher", Vector3.new(1.6, 4.6, 4.6), at * CFrame.new(W / 2, H - 0.7, -0.4) * CFrame.Angles(0, 0, math.pi / 2), CORAL)
+	mouth.Shape = Enum.PartType.Cylinder
+	local lip = part(folder, "LauncherLip", Vector3.new(0.7, 5.4, 5.4), at * CFrame.new(W / 2, H - 1.7, -0.4) * CFrame.Angles(0, 0, math.pi / 2), GOLD)
+	lip.Shape = Enum.PartType.Cylinder
+
 	-- Pedestal, standing pad and name sign
 	part(folder, "Pedestal", Vector3.new(W + T * 2 - 4, Layout.BASE_HEIGHT + bottom - 0.8, 5),
 		at * CFrame.new(W / 2, (bottom - 0.8 - Layout.BASE_HEIGHT) / 2, -0.5), Color3.fromRGB(70, 54, 150))
 	local pad = (at * CFrame.new(W / 2, -Layout.BASE_HEIGHT, 14)).Position
 	disc(folder, "Pad", 7, 0.6, pad + Vector3.new(0, 0.6, 0), GOLD)
 	disc(folder, "PadTop", 6, 0.7, pad + Vector3.new(0, 0.7, 0), Color3.fromRGB(94, 72, 190))
-	local signPart = part(folder, "Sign", Vector3.new(24, 4.4, 1), at * CFrame.new(W / 2, top + 3.6, -0.6), CORAL)
+	local signPart = part(folder, "Sign", Vector3.new(24, 3.8, 0.6), at * CFrame.new(W / 2, (bottom - 0.8 - Layout.BASE_HEIGHT) / 2, 2.3), CORAL)
 	local sign = text(surface(signPart, Enum.NormalId.Back), {
 		Size = UDim2.fromScale(0.92, 0.8),
 		Position = UDim2.fromScale(0.04, 0.1),

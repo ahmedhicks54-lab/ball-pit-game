@@ -371,15 +371,17 @@ function Actions.upgrade(session: Session, id: any)
 	end
 	local level = data.up[upgrade.id]
 	local price = Rules.price(upgrade, level)
-	if level >= upgrade.max or data.coins < price or boardOf(data).over then
+	if level >= upgrade.max or data.coins < price or boardOf(data).over or session.working then
 		return
 	end
 	data.coins -= price
 	data.up[upgrade.id] += 1
-	if not session.working then
+	if upgrade.id == "power" then
+		Board.double(boardOf(data), gearOf(data))
+	else
 		Board.tidy(boardOf(data), gearOf(data))
-		sendBoard(session)
 	end
+	sendBoard(session)
 	sendState(session)
 end
 
@@ -397,7 +399,7 @@ function Actions.perk(session: Session, id: any)
 	data.stars -= price
 	data.perks[perk.id] += 1
 	if perk.id == "strong" and not session.working then
-		Board.tidy(boardOf(data), gearOf(data))
+		Board.double(boardOf(data), gearOf(data))
 		sendBoard(session)
 	end
 	sendState(session)

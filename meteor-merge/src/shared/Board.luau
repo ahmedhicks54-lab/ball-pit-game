@@ -44,6 +44,17 @@ local function bigger(a: number, b: number): boolean
 	return a > b
 end
 
+-- A new ball: usually the smallest size, sometimes one or two sizes up, and
+-- never the same as its neighbour, so the rack stays full of different balls.
+local function dropBall(balls: { number }, drop: number, random: Random)
+	local chance = random()
+	local level = drop + (if chance < 0.5 then 0 elseif chance < 0.8 then 1 else 2)
+	if level == balls[#balls] then
+		level = if level == drop then drop + 1 else drop
+	end
+	table.insert(balls, math.min(level, Sim.MAX_LEVEL))
+end
+
 local function spawnRow(board: Board, random: Random, gold: boolean?)
 	local wave = board.wave
 	local hp = Rules.rockHp(wave)
@@ -177,6 +188,14 @@ function Board.tidy(board: Board, gear: Gear)
 	end
 end
 
+-- Power upgrades double every ball you have, not just new ones.
+function Board.double(board: Board, gear: Gear)
+	for i, level in board.balls do
+		board.balls[i] = math.min(level + 1, Sim.MAX_LEVEL)
+	end
+	Board.tidy(board, gear)
+end
+
 function Board.new(gear: Gear, random: Random): Board
 	local board: Board = {
 		wave = Rules.startWave(gear.head),
@@ -192,9 +211,8 @@ function Board.new(gear: Gear, random: Random): Board
 		meter = 0,
 		chest = false,
 	}
-	for i = 1, Rules.START_BALLS do
-		-- Alternating, so they don't all merge at once
-		board.balls[i] = Rules.dropLevel(gear.power, gear.strong) + i % 2
+	for _ = 1, Rules.START_BALLS do
+		dropBall(board.balls, Rules.dropLevel(gear.power, gear.strong), random)
 	end
 	for _ = 1, 3 do
 		rise(board)
@@ -240,7 +258,7 @@ function Board.advance(board: Board, v: Sim.Volley, gear: Gear, random: Random):
 		gained += 1
 	end
 	for _ = 1, gained do
-		table.insert(balls, drop)
+		dropBall(balls, drop, random)
 	end
 	for i, level in balls do
 		balls[i] = math.max(level, drop)
