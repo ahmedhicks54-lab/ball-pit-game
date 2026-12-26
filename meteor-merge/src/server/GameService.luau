@@ -2,9 +2,9 @@
 --[[
 	GameService: the rules of the game, run by the server.
 
-	A player only ever sends "fire at this aim", "use this power-up" or "buy
-	this". The server plays the shot itself with the shared Sim, pays the coins
-	it earned and tells everyone the result, so nothing can be faked.
+	A player only ever sends "fire at this aim", "use this power-up" or "collect
+	this". The server plays the shot itself with the shared Sim and tells
+	everyone the result, so nothing can be faked.
 ]]
 
 local Players = game:GetService("Players")
@@ -19,7 +19,6 @@ local Types = require(Shared.Types)
 local Monetization = require(Shared.Monetization)
 local PlayerData = require(script.Parent.PlayerData)
 local WorldBuilder = require(script.Parent.WorldBuilder)
-local Boss = require(script.Parent.Boss)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
 local ReadyRemote = Remotes:WaitForChild("Ready") :: RemoteEvent
@@ -29,17 +28,16 @@ local BoardRemote = Remotes:WaitForChild("Board") :: RemoteEvent
 local StateRemote = Remotes:WaitForChild("State") :: RemoteEvent
 local NotifyRemote = Remotes:WaitForChild("Notify") :: RemoteEvent
 
-local MAX_COINS = 1e300
 local EARLY = 0.6 -- seconds of network wobble allowed between shots
 local FRAME_BUDGET = 0.004 -- seconds of simulating before letting the server breathe
+local DAY = 86400
 
 type Session = {
 	player: Player,
 	profile: PlayerData.Profile,
 	slot: number,
-	readyAt: number, -- when the current shot has finished playing
+	readyAt: number, -- when the current shot can have finished playing
 	working: boolean, -- a shot is being simulated right now
-	friends: number,
 	tokens: number, -- simple rate limit
 	tokensAt: number,
 }
@@ -57,85 +55,74 @@ local function roll(low: number?, high: number?): number
 	return random:NextNumber()
 end
 
-local function gearOf(data: Types.SaveData): Board.Gear
-	return {
-		power = data.up.power,
-		slots = data.up.slots,
-		bounce = data.up.bounce,
-		blast = data.up.blast,
-		shower = data.up.shower,
-		strong = data.perks.strong,
-		head = data.perks.head,
-		lucky = data.perks.lucky,
-	}
-end
-
-local function newRun(data: Types.SaveData)
-	for _, upgrade in Rules.Upgrades do
-		data.up[upgrade.id] = 0
-	end
-	data.up.power = Rules.startPower(data.perks.head)
-	data.coins = 0
-	data.board = Board.new(gearOf(data), roll)
-end
-
 local function boardOf(data: Types.SaveData): Board.Board
-	if not data.board then
-		newRun(data)
-	end
-	return data.board :: Board.Board
+	local board = data.board or Board.new(roll)
+	data.board = board
+	return board
 end
 
-local function today(): number
-	return os.time() // 86400
+local function isVip(session: Session): boolean
+	return session.player:GetAttribute(Monetization.VIP_ATTRIBUTE) == true
 end
 
-local function snapshot(data: Types.SaveData): Types.Snapshot
+local function snapshot(session: Session): Types.Snapshot
+	local data = session.profile.data
 	local board = boardOf(data)
-	local shot = Board.shot(board, 0, gearOf(data))
 	return {
-		wave = board.wave,
+		row = board.row,
 		turn = board.turn,
 		balls = board.balls,
 		rocks = board.rocks,
+		marks = board.marks,
 		seed = board.seed,
-		charge = board.charge,
 		score = board.score,
 		over = board.over,
 		ring = board.ring,
-		meter = board.meter,
-		meterMax = Rules.chestRocks(data.perks.lucky),
-		bounces = shot.bounces,
-		blast = shot.blast,
-		drop = shot.drop,
-		nova = shot.nova,
+		drop = Board.drop(board),
+		prize = board.prize,
 		skin = data.skin,
+		gold = isVip(session),
 	}
 end
 
-local function starsNow(data: Types.SaveData): number
-	return Rules.starsFor(boardOf(data).wave, Rules.startWave(data.perks.head))
+-- New day, new tasks.
+local function checkDay(data: Types.SaveData)
+	local today = os.time() // DAY
+	if data.day ~= today then
+		data.day = today
+		data.dayGifts = 0
+		for _, name in PlayerData.COUNTS do
+			data.dayCounts[name] = 0
+		end
+		for _, entry in Rules.Tasks do
+			data.dayDone[entry.id] = false
+		end
+	end
+end
+
+local function count(data: Types.SaveData, name: string, amount: number)
+	data.counts[name] += amount
+	data.dayCounts[name] += amount
 end
 
 local function stateOf(session: Session): Types.PlayerState
 	local data = session.profile.data
+	checkDay(data)
 	return {
-		coins = data.coins,
-		stars = data.stars,
-		up = data.up,
-		perks = data.perks,
 		items = data.items,
 		best = data.best,
+		bestRow = data.bestRow,
 		top = data.top,
-		runs = data.runs,
+		shards = data.shards,
+		counts = data.counts,
+		dayCounts = data.dayCounts,
+		dayDone = data.dayDone,
+		dayGifts = data.dayGifts,
+		dayEnds = (data.day + 1) * DAY,
+		goals = data.goals,
 		skins = data.skins,
 		skin = data.skin,
-		dailyDay = data.dailyDay,
-		dailyReady = today() > data.dailyLast,
-		doubleCoins = session.player:GetAttribute(Monetization.DOUBLE_ATTRIBUTE) == true,
-		hyperSpeed = session.player:GetAttribute(Monetization.HYPER_ATTRIBUTE) == true,
-		friends = session.friends,
-		starsNow = starsNow(data),
+		vip = isVip(session),
 	}
 end
 
@@ -148,8 +135,7 @@ local function message(session: Session, kind: string): Types.BoardMessage
 		kind = kind,
 		slot = session.slot,
 		userId = session.player.UserId,
-		name = session.player.DisplayName,
-		board = snapshot(session.profile.data),
+		board = snapshot(session),
 	}
 end
 
@@ -160,64 +146,65 @@ local function sendBoard(session: Session, fx: string?)
 	BoardRemote:FireAllClients(msg)
 end
 
-local function updateStats(session: Session)
+-- Keeps the records and the numbers in the player list up to date.
+local function updateRecords(session: Session)
 	local data = session.profile.data
+	local board = boardOf(data)
+	data.best = math.max(data.best, board.score)
+	data.bestRow = math.max(data.bestRow, board.row)
+	data.top = math.max(data.top, board.top)
 	local stats = session.player:FindFirstChild("leaderstats")
 	if stats then
-		(stats:FindFirstChild("Wave") :: IntValue).Value = boardOf(data).wave;
-		(stats:FindFirstChild("Best") :: IntValue).Value = data.best
+		-- Roblox shortens big numbers in the player list by itself.
+		(stats:FindFirstChild("Best") :: NumberValue).Value = data.best;
+		(stats:FindFirstChild("Row") :: IntValue).Value = board.row
 	end
 end
 
-local function coinBoost(session: Session): number
-	local data = session.profile.data
-	local skinCount = 0
-	for _ in data.skins do
-		skinCount += 1
-	end
-	return Rules.greed(data.up.greed)
-		* Rules.starCoins(data.perks.coins)
-		* (1 + (skinCount - 1) * Rules.SKIN_COINS)
-		* (1 + math.min(session.friends, Rules.MAX_FRIENDS) * Rules.FRIEND_BONUS)
-		* (if session.player:GetAttribute(Monetization.DOUBLE_ATTRIBUTE) == true then 2 else 1)
+local function noLoot(): Types.Loot
+	return { items = {}, shards = 0, vault = false, skin = nil }
 end
 
-local function addCoins(data: Types.SaveData, amount: number)
-	data.coins = math.min(data.coins + math.max(0, math.floor(amount)), MAX_COINS)
+local function giveItem(data: Types.SaveData, loot: Types.Loot, id: string, amount: number)
+	data.items[id] += amount
+	loot.items[id] = (loot.items[id] or 0) + amount
 end
 
-local function rollItem(): string
+local function giveItems(session: Session, loot: Types.Loot, amount: number)
 	local total = 0
 	for _, item in Rules.Items do
 		total += item.weight
 	end
-	local at = random:NextNumber() * total
-	for _, item in Rules.Items do
-		at -= item.weight
-		if at <= 0 then
-			return item.id
+	for _ = 1, amount do
+		local at = random:NextNumber() * total
+		for _, item in Rules.Items do
+			at -= item.weight
+			if at <= 0 then
+				giveItem(session.profile.data, loot, item.id, 1)
+				break
+			end
 		end
 	end
-	return Rules.Items[1].id
 end
 
--- Opens chests that were broken: coins, sometimes a power-up, rarely a skin.
--- (The balls inside already poured out on the board.)
-local function openChests(session: Session, count: number, loot: Types.Loot)
+-- Star shards fill the strip under the tube; the last one opens the vault.
+local function giveShards(session: Session, loot: Types.Loot, amount: number)
 	local data = session.profile.data
-	for _ = 1, count do
-		local coins = Rules.CHEST_COINS * Rules.rockHp(boardOf(data).wave) * coinBoost(session)
-		loot.coins += coins
-		if random:NextNumber() < Rules.CHEST_ITEM then
-			local id = rollItem()
-			data.items[id] += 1
-			loot.items[id] = (loot.items[id] or 0) + 1
+	data.shards += amount
+	loot.shards += amount
+	while data.shards >= Rules.SHARDS do
+		data.shards -= Rules.SHARDS
+		loot.vault = true
+		giveItems(session, loot, Rules.VAULT_ITEMS)
+		local board = boardOf(data)
+		local balls = {}
+		for _ = 1, Rules.VAULT_BALLS do
+			table.insert(balls, Board.drop(board) + 2)
 		end
-		if random:NextNumber() < Rules.CHEST_SKIN then
+		Board.give(board, balls, roll)
+		if random:NextNumber() < Rules.VAULT_SKIN then
 			local skin = Skins.roll(random:NextNumber())
-			if data.skins[skin.id] then
-				data.stars += 1 -- already had it
-			else
+			if not data.skins[skin.id] then
 				data.skins[skin.id] = true
 				loot.skin = skin.id
 			end
@@ -225,13 +212,20 @@ local function openChests(session: Session, count: number, loot: Types.Loot)
 	end
 end
 
-local function speedAllowed(session: Session, speed: any): number
-	if speed == Rules.PASS_SPEED and session.player:GetAttribute(Monetization.HYPER_ATTRIBUTE) == true then
-		return Rules.PASS_SPEED
-	elseif speed == 2 and session.profile.data.best >= Rules.FAST_WAVE then
-		return 2
+-- Bought balls join the tube as soon as no shot is being worked out.
+local function handOverBalls(session: Session): boolean
+	local data = session.profile.data
+	if data.strongBalls < 1 or session.working then
+		return false
 	end
-	return 1
+	local board = boardOf(data)
+	local balls = {}
+	for _ = 1, data.strongBalls do
+		table.insert(balls, board.top)
+	end
+	data.strongBalls = 0
+	Board.give(board, balls, roll)
+	return true
 end
 
 local function allowed(session: Session): boolean
@@ -251,28 +245,24 @@ end
 
 -- Shots --------------------------------------------------------------------------
 
-local function onFire(player: Player, aim: any, turn: any, speed: any)
+local function onFire(player: Player, aim: any, turn: any)
 	local session = sessions[player]
-	if not session or not allowed(session) then
-		return
-	end
-	if not isWhole(aim, -Sim.AIM_STEPS, Sim.AIM_STEPS) then
+	if not session or session.working then
 		return
 	end
 	local data = session.profile.data
 	local board = boardOf(data)
 	local now = os.clock()
-	if session.working or board.over or turn ~= board.turn or now < session.readyAt - EARLY then
+	if not isWhole(aim, -Sim.AIM_STEPS, Sim.AIM_STEPS) or board.over or turn ~= board.turn or now < session.readyAt - EARLY then
 		-- Out of step: send the real board so the player's screen catches up.
-		if not session.working then
+		if allowed(session) then
 			BoardRemote:FireClient(player, message(session, "set"))
 		end
 		return
 	end
 
 	session.working = true
-	local gear = gearOf(data)
-	local volley = Sim.newVolley(Board.shot(board, aim, gear))
+	local volley = Sim.newVolley(Board.shot(board, aim))
 	local started = os.clock()
 	while not volley.done do
 		for _ = 1, 40 do
@@ -287,35 +277,23 @@ local function onFire(player: Player, aim: any, turn: any, speed: any)
 	if session.profile.released then
 		return
 	end
+	-- Players can fast-forward, so only the fastest possible time counts.
+	session.readyAt = math.max(now, session.readyAt) + volley.steps / Sim.STEPS_PER_SECOND / Rules.FAST_SPEED
 
-	local useSpeed = speedAllowed(session, speed)
-	session.readyAt = math.max(now, session.readyAt) + volley.steps / Sim.STEPS_PER_SECOND / useSpeed
-
-	local combo = Board.combo(volley)
-	local topBefore = board.top
-	local loot: Types.Loot = { coins = 0, items = {}, skin = nil }
-	loot.coins = volley.pay * coinBoost(session) * Rules.comboBonus(combo)
-	openChests(session, volley.chests, loot)
-	addCoins(data, loot.coins)
-	local outcome = Board.advance(board, volley, gearOf(data), roll)
-	data.merges += volley.merges + #outcome.steps
-	data.top = math.max(data.top, volley.top, board.top)
-	local bigBall: number? = nil
-	if board.top > topBefore then
-		bigBall = board.top
-		if board.top // Rules.BIG_BALL_EVERY > topBefore // Rules.BIG_BALL_EVERY then
-			local id = rollItem()
-			data.items[id] += 1
-			loot.items[id] = (loot.items[id] or 0) + 1
-		end
-	end
-	data.best = math.max(data.best, board.wave)
-	updateStats(session)
-	Boss.hit(player, combo + #outcome.steps)
+	checkDay(data)
+	local outcome = Board.advance(board, volley, roll)
+	local loot = noLoot()
+	giveItems(session, loot, volley.items + outcome.marks)
+	giveShards(session, loot, volley.shards)
+	handOverBalls(session)
+	count(data, "shots", 1)
+	count(data, "merges", #outcome.steps)
+	count(data, "chests", volley.chests + outcome.marks)
+	count(data, "broken", volley.broken)
+	updateRecords(session)
 
 	local msg = message(session, "shot")
 	msg.aim = aim
-	msg.speed = useSpeed
 	msg.line = outcome.line
 	msg.steps = outcome.steps
 	for _, other in Players:GetPlayers() do
@@ -326,13 +304,21 @@ local function onFire(player: Player, aim: any, turn: any, speed: any)
 	msg.state = stateOf(session)
 	msg.loot = loot
 	msg.cleared = outcome.cleared
-	msg.bigBall = bigBall
+	msg.deep = outcome.deep
 	BoardRemote:FireClient(player, msg)
 end
 
 -- Buttons -------------------------------------------------------------------------
 
 local Actions: { [string]: (Session, any) -> () } = {}
+
+-- The player's screen lost track; send everything again.
+function Actions.sync(session: Session)
+	if not session.working then
+		BoardRemote:FireClient(session.player, message(session, "set"))
+		sendState(session)
+	end
+end
 
 function Actions.use(session: Session, id: any)
 	local data = session.profile.data
@@ -348,61 +334,41 @@ function Actions.use(session: Session, id: any)
 		NotifyRemote:FireClient(session.player, "text", reason)
 		return
 	end
+	checkDay(data)
 	data.items[id] -= 1
-	local result = Board.use(board, id, gearOf(data), roll)
-	local loot: Types.Loot = { coins = result.pay * coinBoost(session), items = {}, skin = nil }
-	openChests(session, result.chests, loot)
-	addCoins(data, loot.coins)
-	for _, level in board.balls do
-		data.top = math.max(data.top, level)
-	end
+	local result = Board.use(board, id, roll)
+	local loot = noLoot()
+	giveItems(session, loot, result.items)
+	giveShards(session, loot, result.shards)
+	count(data, "used", 1)
+	count(data, "broken", result.broken)
+	count(data, "chests", result.chests)
+	updateRecords(session)
 	sendBoard(session, id)
 	sendState(session)
-	if loot.coins > 0 then
-		NotifyRemote:FireClient(session.player, "loot", loot)
-	end
+	NotifyRemote:FireClient(session.player, "loot", loot)
 end
 
-function Actions.upgrade(session: Session, id: any)
-	local data = session.profile.data
-	local upgrade = if typeof(id) == "string" then Rules.UpgradeById[id] else nil
-	if not upgrade then
+-- The reward dial for a new biggest ball.
+function Actions.prize(session: Session)
+	local board = boardOf(session.profile.data)
+	if board.prize < 1 or session.working then
 		return
 	end
-	local level = data.up[upgrade.id]
-	local price = Rules.price(upgrade, level)
-	if level >= upgrade.max or data.coins < price or boardOf(data).over or session.working then
-		return
+	local at, pick = random:NextNumber() * 100, #Rules.PRIZE_ODDS
+	for i, odds in Rules.PRIZE_ODDS do
+		at -= odds
+		if at <= 0 then
+			pick = i
+			break
+		end
 	end
-	data.coins -= price
-	data.up[upgrade.id] += 1
-	if upgrade.id == "power" then
-		Board.double(boardOf(data), gearOf(data))
-	else
-		Board.tidy(boardOf(data), gearOf(data))
-	end
+	local level = math.max(1, board.prize + Rules.PRIZE_STEPS[pick])
+	board.prize = 0
+	Board.give(board, { level }, roll)
+	updateRecords(session)
+	NotifyRemote:FireClient(session.player, "prize", { pick = pick, level = level })
 	sendBoard(session)
-	sendState(session)
-end
-
-function Actions.perk(session: Session, id: any)
-	local data = session.profile.data
-	local perk = if typeof(id) == "string" then Rules.PerkById[id] else nil
-	if not perk then
-		return
-	end
-	local level = data.perks[perk.id]
-	local price = Rules.perkPrice(perk, level)
-	if level >= perk.max or data.stars < price then
-		return
-	end
-	data.stars -= price
-	data.perks[perk.id] += 1
-	if perk.id == "strong" and not session.working then
-		Board.double(boardOf(data), gearOf(data))
-		sendBoard(session)
-	end
-	sendState(session)
 end
 
 function Actions.endRun(session: Session)
@@ -410,32 +376,64 @@ function Actions.endRun(session: Session)
 	if session.working then
 		return
 	end
-	local wave = boardOf(data).wave
-	local stars = starsNow(data)
-	data.stars += stars
+	local board = boardOf(data)
+	local result = { score = board.score, row = board.row, top = board.top, best = data.best }
 	data.runs += 1
-	newRun(data)
+	data.board = Board.new(roll)
 	session.readyAt = 0
-	updateStats(session)
+	updateRecords(session)
 	sendBoard(session, "run")
 	sendState(session)
-	NotifyRemote:FireClient(session.player, "runEnded", { wave = wave, stars = stars })
+	NotifyRemote:FireClient(session.player, "runEnded", result)
 end
 
-function Actions.daily(session: Session)
+local function collected(session: Session, loot: Types.Loot)
+	sendState(session)
+	NotifyRemote:FireClient(session.player, "loot", loot)
+end
+
+-- Collecting a finished daily task also opens any gift the points now reach.
+function Actions.task(session: Session, id: any)
 	local data = session.profile.data
-	local day = today()
-	if day <= data.dailyLast then
+	checkDay(data)
+	local points, found = 0, false
+	for _, entry in Rules.Tasks do
+		if entry.id == id and not data.dayDone[entry.id] and data.dayCounts[entry.count] >= entry.goal then
+			data.dayDone[entry.id] = true
+			found = true
+		end
+		points += if data.dayDone[entry.id] then entry.points else 0
+	end
+	if not found then
 		return
 	end
-	data.dailyDay = if day == data.dailyLast + 1 then data.dailyDay + 1 else 1
-	data.dailyLast = day
-	local gift = Rules.Daily[(data.dailyDay - 1) % #Rules.Daily + 1]
-	for id, count in gift do
-		data.items[id] += count
+	local loot = noLoot()
+	while data.dayGifts < #Rules.Gifts and points >= Rules.Gifts[data.dayGifts + 1].points do
+		data.dayGifts += 1
+		for item, amount in Rules.Gifts[data.dayGifts].items do
+			giveItem(data, loot, item, if isVip(session) then amount * 2 else amount)
+		end
 	end
-	sendState(session)
-	NotifyRemote:FireClient(session.player, "loot", { coins = 0, items = gift })
+	collected(session, loot)
+end
+
+function Actions.goal(session: Session, id: any)
+	local data = session.profile.data
+	for _, goal in Rules.Goals do
+		if goal.id == id then
+			local reached = if goal.id == "score" then data.best
+				elseif goal.id == "top" then 2 ^ data.top
+				elseif goal.id == "row" then data.bestRow
+				else data.counts[goal.id]
+			if reached >= Rules.goalAt(goal, data.goals[goal.id]) then
+				data.goals[goal.id] += 1
+				local loot = noLoot()
+				giveItem(data, loot, goal.item, if isVip(session) then 2 else 1)
+				collected(session, loot)
+			end
+			return
+		end
+	end
 end
 
 function Actions.skin(session: Session, id: any)
@@ -450,26 +448,6 @@ function Actions.skin(session: Session, id: any)
 end
 
 -- Joining and leaving ---------------------------------------------------------------
-
-local function countFriends()
-	for player, session in sessions do
-		task.spawn(function()
-			local count = 0
-			for other in sessions do
-				if other ~= player then
-					local ok, isFriend = pcall(player.IsFriendsWithAsync, player, other.UserId)
-					if ok and isFriend then
-						count += 1
-					end
-				end
-			end
-			if session.friends ~= count and sessions[player] == session then
-				session.friends = count
-				sendState(session)
-			end
-		end)
-	end
-end
 
 local function placeCharacter(player: Player, character: Model)
 	local session = sessions[player]
@@ -494,8 +472,8 @@ local function onLoaded(player: Player, profile: PlayerData.Profile)
 	local data = profile.data
 	if not data.gifted then
 		data.gifted = true
-		for id, count in Rules.STARTING_ITEMS :: { [string]: number } do
-			data.items[id] += count
+		for id, amount in Rules.STARTING_ITEMS :: { [string]: number } do
+			data.items[id] += amount
 		end
 	end
 	local session: Session = {
@@ -504,31 +482,22 @@ local function onLoaded(player: Player, profile: PlayerData.Profile)
 		slot = slot,
 		readyAt = 0,
 		working = false,
-		friends = 0,
 		tokens = 12,
 		tokensAt = os.clock(),
 	}
 	sessions[player] = session
+	handOverBalls(session)
 
 	local leaderstats = Instance.new("Folder")
 	leaderstats.Name = "leaderstats"
-	for _, name in { "Wave", "Best" } do
-		local value = Instance.new("IntValue")
-		value.Name = name
-		value.Parent = leaderstats
-	end
+	local best = Instance.new("NumberValue")
+	best.Name = "Best"
+	best.Parent = leaderstats
+	local row = Instance.new("IntValue")
+	row.Name = "Row"
+	row.Parent = leaderstats
 	leaderstats.Parent = player
-	updateStats(session)
-
-	local away = os.time() - data.lastSeen
-	local offline = 0
-	if away >= Rules.OFFLINE_MIN_SECONDS and data.board and not data.board.over then
-		offline = math.min(away, Rules.OFFLINE_MAX_SECONDS)
-			* Rules.OFFLINE_ROCKS_PER_SECOND
-			* Rules.rockHp(data.board.wave)
-			* coinBoost(session)
-		addCoins(data, offline)
-	end
+	updateRecords(session)
 
 	player.CharacterAdded:Connect(function(character)
 		placeCharacter(player, character)
@@ -538,23 +507,19 @@ local function onLoaded(player: Player, profile: PlayerData.Profile)
 	end
 
 	-- The client may be ready before or after the save has loaded.
+	sendState(session)
 	sendBoard(session)
 	player:SetAttribute("Slot", slot)
-	sendState(session)
-	if offline >= 1 then
-		NotifyRemote:FireClient(player, "offline", math.floor(offline))
-	end
-	countFriends()
 end
 
 local function onReady(player: Player)
-	-- Catch up on every board that is already being played.
-	for _, session in sessions do
-		BoardRemote:FireClient(player, message(session, "set"))
-	end
 	local own = sessions[player]
 	if own then
 		sendState(own)
+	end
+	-- Catch up on every board that is already being played.
+	for _, session in sessions do
+		BoardRemote:FireClient(player, message(session, "set"))
 	end
 end
 
@@ -566,21 +531,26 @@ local function onRemoving(player: Player)
 	sessions[player] = nil
 	slots[session.slot] = nil
 	WorldBuilder.setOwner(session.slot, nil)
-	BoardRemote:FireAllClients({ kind = "leave", slot = session.slot, userId = player.UserId, name = "" })
-	countFriends()
+	BoardRemote:FireAllClients({ kind = "leave", slot = session.slot, userId = player.UserId })
 end
 
--- For the shop: hands over bought power-ups.
-function GameService.give(player: Player, items: { [string]: number }): boolean
+-- For the shop: hands over what was bought.
+function GameService.give(player: Player, product: Monetization.Product): boolean
 	local session = sessions[player]
 	if not session then
 		return false
 	end
-	for id, count in items do
-		session.profile.data.items[id] += count
+	local data = session.profile.data
+	local loot = noLoot()
+	for id, amount in product.gives do
+		giveItem(data, loot, id, amount)
 	end
-	sendState(session)
-	NotifyRemote:FireClient(player, "loot", { coins = 0, items = items })
+	data.strongBalls += product.strongBalls or 0
+	if handOverBalls(session) then
+		updateRecords(session)
+		sendBoard(session)
+	end
+	collected(session, loot)
 	return true
 end
 
@@ -614,16 +584,6 @@ function GameService.start()
 	PlayerData.SaveFailed:Connect(function(player: Player)
 		if player.Parent then
 			NotifyRemote:FireClient(player, "text", "Saving is having trouble. We'll keep trying!")
-		end
-	end)
-	Boss.Won:Connect(function(player: Player)
-		local session = sessions[player]
-		if session then
-			session.profile.data.stars += Rules.BOSS_STARS
-			local id = rollItem()
-			session.profile.data.items[id] += 1
-			sendState(session)
-			NotifyRemote:FireClient(player, "boss", { stars = Rules.BOSS_STARS, item = id })
 		end
 	end)
 end

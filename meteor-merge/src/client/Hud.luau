@@ -1,19 +1,20 @@
 --!strict
 --[[
-	Hud: everything on screen around the board. Two layouts:
-	  * wide (PC, tablet, phone on its side): info left, upgrades right,
-	  * tall (phone upright): info on top, power-ups and upgrades below.
-	Hud.boardArea says how much room is left for the board; Play points the
-	camera so the board fills it.
+	Hud: everything on screen around the board. The whole game is one tall
+	picture (the "canvas") that fits any screen: it fills a phone and sits in
+	the middle of a PC screen. Play points the camera so that the 3D board
+	lands exactly on the canvas, so things here are placed in board units.
 ]]
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Workspace = game:GetService("Workspace")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage.Shared
+local Sim = require(Shared.Sim)
 local Rules = require(Shared.Rules)
 local Format = require(Shared.Format)
+local Layout = require(Shared.Layout)
 local Skins = require(Shared.Skins)
 local Sounds = require(Shared.Sounds)
 local Types = require(Shared.Types)
@@ -22,17 +23,20 @@ local Windows = require(script.Parent.Windows)
 local Ui = require(script.Parent.Ui)
 
 local Remotes = ReplicatedStorage:WaitForChild("Remotes")
-local ActionRemote = Remotes:WaitForChild("Action") :: RemoteEvent
 local NotifyRemote = Remotes:WaitForChild("Notify") :: RemoteEvent
+
+local UNIT = 40 -- canvas pixels per board unit
+local WIDTH = (Layout.RIGHT - Layout.LEFT) * UNIT
+local HEIGHT = (Layout.TOP - Layout.BOTTOM) * UNIT
+local TOP = Sim.HEIGHT
 
 local Hud = {}
 
-Hud.boardArea = Rect.new(0, 0, 100, 100) -- in pixels, below the top bar
-Hud.auto = false
-Hud.speed = 1
+Hud.canvas = Rect.new(0, 0, 100, 100) -- where the canvas is, in pixels below the top bar
 Hud.walking = false
 Hud.onUse = nil :: ((string) -> ())?
 Hud.onWalk = nil :: ((boolean) -> ())?
+Hud.onFast = nil :: (() -> ())?
 
 local gui: ScreenGui = Ui.make("ScreenGui", {
 	Name = "MeteorMergeHud",
@@ -40,115 +44,104 @@ local gui: ScreenGui = Ui.make("ScreenGui", {
 	IgnoreGuiInset = false,
 	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
 })
+local canvas = Ui.frame({ Name = "Canvas", Size = UDim2.fromOffset(WIDTH, HEIGHT), BackgroundTransparency = 1, Parent = gui })
+local canvasScale: UIScale = Ui.make("UIScale", { Parent = canvas })
 
-type Region = { frame: Frame, scale: UIScale }
+-- A place on the canvas, from board units.
+local function at(x: number, y: number): UDim2
+	return UDim2.fromOffset(math.round((x - Layout.LEFT) * UNIT), math.round((Layout.TOP - y) * UNIT))
+end
+local function size(width: number, height: number): UDim2
+	return UDim2.fromOffset(math.round(width * UNIT), math.round(height * UNIT))
+end
+local MIDDLE = Vector2.new(0.5, 0.5)
 
-local function region(name: string): Region
-	local frame = Ui.frame({ Name = name, BackgroundTransparency = 1, Parent = gui })
-	return { frame = frame, scale = Ui.make("UIScale", { Parent = frame }) }
+-- Red glow along the edges when blocks get close to the top ---------------------------------
+
+local glow = Ui.frame({ Name = "Danger", Position = UDim2.fromOffset(0, -120), Size = UDim2.new(1, 0, 1, 120), BackgroundTransparency = 1, Visible = false, ZIndex = 0, Parent = gui })
+for index, rotation in { 90, 270, 0, 180 } do
+	local upright = index > 2
+	local edge = Ui.frame({
+		Size = if upright then UDim2.fromScale(0.16, 1) else UDim2.fromScale(1, 0.1),
+		Position = if index == 2 then UDim2.fromScale(0, 0.9) elseif index == 4 then UDim2.fromScale(0.84, 0) else UDim2.new(),
+		BackgroundColor3 = Color3.fromRGB(255, 40, 60),
+		Parent = glow,
+	})
+	Ui.make("UIGradient", { Rotation = rotation, Transparency = NumberSequence.new(0.25, 1), Parent = edge })
+end
+local danger = false
+
+-- A shelf below the board. It hides your character and the plaza floor.
+local shelf = Ui.frame({ Name = "Shelf", BackgroundColor3 = Color3.fromRGB(92, 48, 176), ZIndex = 0, Parent = gui })
+Ui.shade(shelf, Ui.WHITE, Color3.fromRGB(150, 140, 200))
+Ui.frame({ Size = UDim2.new(1, 0, 0, 5), BackgroundColor3 = Color3.fromRGB(196, 120, 220), Parent = shelf })
+
+-- Top right: small buttons, score and this shot's damage ---------------------------------------
+
+local function badge(parent: Instance): Frame
+	local dot = Ui.frame({
+		Size = UDim2.fromOffset(22, 22), Position = UDim2.new(1, -13, 0, -9), BackgroundColor3 = Color3.fromRGB(255, 52, 72),
+		ZIndex = 5, Visible = false, Parent = parent,
+	}, 11)
+	Ui.outline(dot, Ui.WHITE, 2)
+	Ui.label({ Size = UDim2.fromScale(1, 1), Text = "!", ZIndex = 6, Parent = dot }, 17)
+	return dot
 end
 
-local info = region("Info")
-local menu = region("Menu")
-local items = region("Items")
-local upgrades = region("Upgrades")
-local toasts = region("Toasts")
-local comboRegion = region("Combo")
-local bossRegion = region("Boss")
-local walkBar = region("WalkBar")
-
--- Info: wave, score, coins, stars, chest and nova meters ---------------------------------
-
-local waveLabel = Ui.label({ TextXAlignment = Enum.TextXAlignment.Left, Parent = info.frame }, 26)
-local bestLabel = Ui.label({ TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Ui.MUTED, Parent = info.frame }, 15)
-local scoreLabel = Ui.label({ TextXAlignment = Enum.TextXAlignment.Left, TextColor3 = Ui.GOLD, TextWrapped = false, Parent = info.frame }, 34)
-
-local function pill(icon: string): (Frame, TextLabel)
-	local frame = Ui.frame({ BackgroundColor3 = Ui.PANEL, Parent = info.frame }, 14)
-	Ui.label({ Size = UDim2.fromOffset(34, 34), Text = icon, Parent = frame }, 20)
-	local label = Ui.label({
-		Size = UDim2.new(1, -44, 1, 0), Position = UDim2.fromOffset(36, 0),
-		TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = false, Parent = frame,
-	}, 20)
-	return frame, label
+local function menuButton(x: number, icon: string, color: Color3, window: string): Ui.Button
+	local button = Ui.button({ AnchorPoint = MIDDLE, Position = at(x, TOP + 3.1), Size = size(1.35, 1.35), Parent = canvas }, color, 13, function()
+		Windows.open(window)
+	end)
+	Ui.icon(icon, UDim2.fromScale(0.08, 0.06), UDim2.fromScale(0.84, 0.88), button.face)
+	return button
 end
-local coinPill, coinLabel = pill("💰")
-local starPill, starLabel = pill("⭐")
+local tasksBadge = badge(menuButton(7.1, "tasks", Ui.VIOLET, "tasks").root)
+menuButton(8.85, "league", Ui.VIOLET, "league")
+menuButton(10.6, "gear", Ui.VIOLET, "settings")
 
-local function meter(icon: string, color: Color3): (Frame, Frame, TextLabel)
-	local frame = Ui.frame({ BackgroundColor3 = Ui.INK, Parent = info.frame }, 10)
-	local fill = Ui.frame({ Size = UDim2.fromScale(0, 1), BackgroundColor3 = color, Parent = frame }, 10)
-	local label = Ui.label({ Size = UDim2.new(1, -12, 1, 0), Position = UDim2.fromOffset(6, 0), Text = icon, Parent = frame }, 14)
-	return frame, fill, label
+local RIGHT = Enum.TextXAlignment.Right
+local totalLabel = Ui.bold({
+	AnchorPoint = Vector2.new(1, 0.5), Position = at(11.4, TOP + 1.95), Size = size(5.5, 0.7), TextXAlignment = RIGHT, TextWrapped = false, Text = "0", Parent = canvas,
+}, 24)
+local shotLabel = Ui.bold({
+	AnchorPoint = Vector2.new(1, 0.5), Position = at(11.4, TOP + 1.15), Size = size(6.5, 1.1), TextXAlignment = RIGHT, TextWrapped = false, Text = "", Parent = canvas,
+}, 44, 3)
+local shotCaption = Ui.bold({
+	AnchorPoint = Vector2.new(1, 0.5), Position = at(11.4, TOP + 0.45), Size = size(3, 0.45), TextXAlignment = RIGHT, TextWrapped = false, Text = "", Parent = canvas,
+}, 17, 2)
+
+-- The shard strip under the tube -------------------------------------------------------------------
+
+local strip = Ui.frame({ Position = at(-0.6, TOP + 2), Size = size(4.05, 0.82), BackgroundColor3 = Ui.INK, Parent = canvas }, 14)
+Ui.outline(strip, Ui.WHITE, 2.5)
+local shardIcons: { { full: ViewportFrame, empty: ViewportFrame } } = {}
+for i = 1, Rules.SHARDS do
+	local spot, box = UDim2.fromOffset(6 + (i - 1) * 23, 4), UDim2.fromOffset(25, 25)
+	shardIcons[i] = { full = Ui.icon("shard", spot, box, strip), empty = Ui.icon("hollow", spot, box, strip) }
 end
-local chestMeter, chestFill, chestLabel = meter("", Ui.TEAL)
-local novaMeter, novaFill, novaLabel = meter("", Ui.CORAL)
+Ui.icon("chest", UDim2.new(1, -44, 0, -6), UDim2.fromOffset(44, 44), strip)
 
--- Menu buttons -----------------------------------------------------------------------------
+-- Right side: VIP, shop and power-ups -----------------------------------------------------------------
 
-local menuGrid: UIGridLayout = Ui.make("UIGridLayout", {
-	CellPadding = UDim2.fromOffset(8, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = menu.frame,
-})
-local menuCount = 0
-local function menuButton(icon: string, text: string, color: Color3, onClick: () -> ()): TextLabel
-	menuCount += 1
-	local button = Ui.button({ BackgroundColor3 = color, LayoutOrder = menuCount, Parent = menu.frame }, 14, onClick)
-	Ui.label({ Size = UDim2.fromScale(1, 0.62), Text = icon, Parent = button }, 21)
-	return Ui.label({ Size = UDim2.fromScale(1, 0.4), Position = UDim2.fromScale(0, 0.57), Text = text, TextWrapped = false, Parent = button }, 12)
-end
-
-menuButton("🛒", "Shop", Ui.TEAL, function()
+local vip = Ui.button({ AnchorPoint = MIDDLE, Position = at(10.8, TOP - 1.9), Size = size(1.7, 1.7), Parent = canvas }, Ui.CORAL, 34, function()
 	Windows.openShop(nil)
 end)
-menuButton("⭐", "Perks", Ui.CORAL, function()
-	Windows.open("perks")
-end)
-menuButton("🎨", "Skins", Ui.CARD, function()
-	Windows.open("skins")
-end)
-local dailyLabel = menuButton("🎁", "Daily", Ui.CARD, function()
-	Windows.open("daily")
-end)
+Ui.icon("vip", UDim2.fromScale(0.12, -0.02), UDim2.fromScale(0.76, 0.76), vip.face)
+vip.label.Text, vip.label.TextSize = "VIP", 17
+vip.label.Position, vip.label.Size = UDim2.fromScale(0, 0.58), UDim2.fromScale(1, 0.36)
 
-local autoLabel: TextLabel
-autoLabel = menuButton("🤖", "Auto", Ui.CARD, function()
-	local state = ClientState.state
-	if state and state.best < Rules.AUTO_WAVE then
-		Hud.toast(`Auto-fire unlocks at wave {Rules.AUTO_WAVE}`)
-		return
-	end
-	Hud.auto = not Hud.auto
-	Hud.refresh()
+local shop = Ui.button({ AnchorPoint = MIDDLE, Position = at(10.8, TOP - 4.2), Size = size(1.8, 2), Parent = canvas }, Ui.VIOLET, 15, function()
+	Windows.openShop(nil)
 end)
-local speedLabel: TextLabel
-speedLabel = menuButton("⏩", "1x", Ui.CARD, function()
-	local state = ClientState.state
-	if not state then
-		return
-	end
-	if state.best < Rules.FAST_WAVE and not state.hyperSpeed then
-		Hud.toast(`2x speed unlocks at wave {Rules.FAST_WAVE}`)
-		return
-	end
-	local fastest = if state.hyperSpeed then Rules.PASS_SPEED else 2
-	Hud.speed = if Hud.speed >= fastest then 1 else Hud.speed + 1
-	if Hud.speed == 2 and state.best < Rules.FAST_WAVE then
-		Hud.speed = fastest
-	end
-	Hud.refresh()
-end)
-menuButton("🚶", "Explore", Ui.CARD, function()
-	Hud.setWalking(true)
-end)
+Ui.icon("shop", UDim2.fromScale(0.09, 0), UDim2.fromScale(0.82, 0.74), shop.face)
+shop.label.Text, shop.label.TextSize = "SHOP", 18
+shop.label.Position, shop.label.Size = UDim2.fromScale(0, 0.66), UDim2.fromScale(1, 0.3)
 
--- Power-ups ----------------------------------------------------------------------------------
-
-local itemGrid: UIGridLayout = Ui.make("UIGridLayout", {
-	CellPadding = UDim2.fromOffset(8, 8), CellSize = UDim2.fromOffset(74, 78), SortOrder = Enum.SortOrder.LayoutOrder, Parent = items.frame,
-})
-local itemCounts: { [string]: TextLabel } = {}
+local itemButtons: { [string]: Ui.Button } = {}
 for index, item in Rules.Items do
-	local button = Ui.button({ BackgroundColor3 = Ui.CORAL, LayoutOrder = index, Parent = items.frame }, 20, function()
+	local button = Ui.button({
+		AnchorPoint = MIDDLE, Position = at(10.8, TOP - 4.5 - index * 2.4), Size = size(1.8, 2), Parent = canvas,
+	}, Ui.MINT, 15, function()
 		local state = ClientState.state
 		if not state then
 			return
@@ -161,137 +154,148 @@ for index, item in Rules.Items do
 			Windows.openShop(item.id)
 		end
 	end)
-	Ui.make("UIStroke", { Color = Ui.WHITE, Thickness = 2, Transparency = 0.4, ApplyStrokeMode = Enum.ApplyStrokeMode.Border, Parent = button })
-	Ui.label({ Size = UDim2.new(1, 0, 0, 40), Position = UDim2.fromOffset(0, 5), Text = item.icon, Parent = button }, 30)
-	Ui.label({ Size = UDim2.new(1, 0, 0, 14), Position = UDim2.fromOffset(0, 44), Text = item.name, TextWrapped = false, Parent = button }, 10)
-	itemCounts[item.id] = Ui.label({ Size = UDim2.new(1, 0, 0, 18), Position = UDim2.fromOffset(0, 57), Text = "0", Parent = button }, 16)
+	Ui.icon(item.id, UDim2.fromScale(0.07, 0), UDim2.fromScale(0.86, 0.74), button.face)
+	button.label.TextSize = 21
+	button.label.Position, button.label.Size = UDim2.fromScale(0, 0.64), UDim2.fromScale(1, 0.33)
+	itemButtons[item.id] = button
 end
 
--- Upgrades -----------------------------------------------------------------------------------
+-- Fast forward, shown while a shot takes long ------------------------------------------------------------
 
-local upgradeGrid: UIGridLayout = Ui.make("UIGridLayout", {
-	CellPadding = UDim2.fromOffset(6, 6), SortOrder = Enum.SortOrder.LayoutOrder, Parent = upgrades.frame,
-})
-type Card = { button: TextButton, icon: TextLabel, name: TextLabel, blurb: TextLabel, price: TextLabel }
-local cards: { [string]: Card } = {}
-for index, upgrade in Rules.Upgrades do
-	local button = Ui.button({ BackgroundColor3 = Ui.CARD, LayoutOrder = index, Parent = upgrades.frame }, 14, function()
-		ActionRemote:FireServer("upgrade", upgrade.id)
+local fast = Ui.button({ Position = at(0.35, TOP - 0.6), Size = size(1.7, 1.25), Visible = false, Parent = canvas }, Ui.GOLD, 14, function()
+	if Hud.onFast then
+		Hud.onFast()
+	end
+end)
+Ui.icon("fast", UDim2.fromScale(0.12, 0), UDim2.fromScale(0.76, 1), fast.face)
+
+function Hud.setFast(visible: boolean, on: boolean)
+	if fast.root.Visible ~= visible then
+		fast.root.Visible = visible
+		if visible then
+			Ui.pop(fast.root, 0.5)
+		end
+	end
+	fast.paint(if on then Ui.GREEN else Ui.GOLD)
+end
+
+-- Messages -------------------------------------------------------------------------------------------------
+
+local mergeLabel = Ui.bold({
+	AnchorPoint = MIDDLE, Position = at(3, TOP + 0.75), Size = size(6, 0.8), Text = "", TextColor3 = Ui.GOLD, TextWrapped = false, ZIndex = 6, Parent = canvas,
+}, 27, 3)
+local bigLabel = Ui.bold({
+	AnchorPoint = MIDDLE, Position = at(5, TOP * 0.62), Size = size(9.5, 3), Text = "", TextColor3 = Ui.GOLD, ZIndex = 6, Parent = canvas,
+}, 46, 4)
+local tokens: { [string]: number } = { merge = 0, big = 0, quest = 0 }
+
+local function flash(label: TextLabel, token: string, text: string, seconds: number)
+	tokens[token] += 1
+	local mine = tokens[token]
+	label.Text = text
+	Ui.pop(label, 0.6)
+	task.delay(seconds, function()
+		if tokens[token] == mine then
+			label.Text = ""
+		end
 	end)
-	cards[upgrade.id] = {
-		button = button,
-		icon = Ui.label({ Text = upgrade.icon, Parent = button }, 24),
-		name = Ui.label({ Text = upgrade.name, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = false, Parent = button }, 17),
-		blurb = Ui.label({ TextColor3 = Ui.MUTED, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Parent = button }, 13),
-		price = Ui.label({ Parent = button }, 17),
-	}
 end
 
--- Messages -------------------------------------------------------------------------------------
+function Hud.showMerge(level: number)
+	flash(mergeLabel, "merge", `Merged {Format.ball(level)}!`, 1)
+end
 
-local toastLabel = Ui.label({
-	Size = UDim2.fromScale(1, 1), BackgroundColor3 = Ui.INK, BackgroundTransparency = 0.15, Visible = false, ZIndex = 20, Parent = toasts.frame,
-}, 19)
+function Hud.announce(text: string)
+	flash(bigLabel, "big", text, 1.8)
+end
+
+-- A sandy bar at the top of the board: task progress, and other short news.
+local quest = Ui.frame({ AnchorPoint = Vector2.new(0.5, 0), Position = at(4.7, TOP - 0.25), Size = size(6.4, 1.55), BackgroundColor3 = Ui.CARD, Visible = false, ZIndex = 7, Parent = canvas }, 14)
+Ui.outline(quest, Ui.BROWN, 3)
+local questLabel = Ui.label({ Size = UDim2.new(1, -16, 0, 26), Position = UDim2.fromOffset(8, 3), TextColor3 = Ui.BROWN, TextWrapped = false, Parent = quest }, 19)
+local questBar = Ui.bar({ Size = UDim2.new(1, -60, 0, 18), Position = UDim2.fromOffset(30, 32), Parent = quest }, Ui.GREEN)
+
+local toastLabel = Ui.bold({
+	AnchorPoint = Vector2.new(0.5, 0), Size = size(9, 1.3), Position = at(4.7, TOP - 2.3), BackgroundColor3 = Ui.INK, BackgroundTransparency = 0.12, Visible = false, ZIndex = 20, Parent = canvas,
+}, 20, 0)
 Ui.corner(toastLabel, 16)
-local toastQueue: { { text: string, color: Color3 } } = {}
+Ui.outline(toastLabel, Ui.WHITE, 3)
+local toastQueue: { string } = {}
 local toastBusy = false
 
-function Hud.toast(text: string, color: Color3?)
+function Hud.toast(text: string)
 	if #toastQueue >= 4 then
 		return
 	end
-	table.insert(toastQueue, { text = text, color = color or Ui.WHITE })
+	table.insert(toastQueue, text)
 	if toastBusy then
 		return
 	end
 	toastBusy = true
 	task.spawn(function()
 		while #toastQueue > 0 do
-			local nextToast = table.remove(toastQueue, 1) :: { text: string, color: Color3 }
-			toastLabel.Text = nextToast.text
-			toastLabel.TextColor3 = nextToast.color
+			toastLabel.Text = table.remove(toastQueue, 1) :: string
 			toastLabel.Visible = true
 			Ui.pop(toastLabel, 0.7)
-			task.wait(if #toastQueue > 0 then 1.2 else 2.4)
+			task.wait(if #toastQueue > 0 then 1.2 else 2.2)
 		end
 		toastLabel.Visible = false
 		toastBusy = false
 	end)
 end
 
-local function lootText(loot: any): string?
+function Hud.showLoot(loot: Types.Loot)
+	if loot.vault then
+		Sounds.play("Clear")
+		Hud.announce("STAR VAULT!")
+	end
 	local parts = {}
 	for _, item in Rules.Items do
-		if loot.items and loot.items[item.id] then
-			table.insert(parts, `{item.icon} +{loot.items[item.id]} {item.name}`)
+		if loot.items[item.id] then
+			table.insert(parts, `+{loot.items[item.id]} {item.name}`)
+			Ui.pop(itemButtons[item.id].root, 1.35)
 		end
 	end
 	if loot.skin and Skins.ById[loot.skin] then
-		table.insert(parts, `🎨 New skin: {Skins.ById[loot.skin].name}!`)
+		table.insert(parts, `New planets: {Skins.ById[loot.skin].name}!`)
 	end
-	return if #parts > 0 then table.concat(parts, "   ") else nil
-end
-
-function Hud.showLoot(loot: any)
-	local text = lootText(loot)
-	if text then
+	if #parts > 0 then
 		Sounds.play("Item")
-		Hud.toast(text, Ui.GOLD)
+		Hud.toast(table.concat(parts, "   "))
 	end
 end
 
-local comboLabel = Ui.label({
-	Size = UDim2.fromScale(1, 1), Text = "", TextColor3 = Ui.GOLD, ZIndex = 5, Parent = comboRegion.frame,
-}, 40)
-Ui.make("UIStroke", { Color = Ui.INK, Thickness = 3, Parent = comboLabel })
-local comboToken = 0
-
-function Hud.flash(text: string, color: Color3)
-	if Hud.walking then
-		return
-	end
-	comboToken += 1
-	local token = comboToken
-	comboLabel.Text = text
-	comboLabel.TextColor3 = color
-	comboLabel.TextTransparency = 0
-	task.delay(1.2, function()
-		if comboToken == token then
-			comboLabel.Text = ""
+-- Shows the daily task that is closest to done, now and then.
+local lastShare: { [string]: number } = {}
+local function showQuest(state: Types.PlayerState)
+	for _, entry in Rules.Tasks do
+		local share = math.min(1, state.dayCounts[entry.count] / entry.goal)
+		local step = math.floor(share * 4)
+		local before = lastShare[entry.id]
+		lastShare[entry.id] = step
+		if before and step > before and not state.dayDone[entry.id] then
+			questLabel.Text = entry.text
+			questBar.set(share, if share >= 1 then "Done! Collect it" else `{state.dayCounts[entry.count]}/{entry.goal}`)
+			quest.Visible = true
+			Ui.pop(quest, 0.7)
+			tokens.quest += 1
+			local mine = tokens.quest
+			task.delay(2.4, function()
+				if tokens.quest == mine then
+					quest.Visible = false
+				end
+			end)
+			return
 		end
-	end)
-end
-
--- Damage so far this shot; warmer colours the longer the combo.
-function Hud.showCombo(combo: number, damage: number)
-	local color = if combo >= 25 then Ui.CORAL elseif combo >= 10 then Ui.GOLD else Ui.WHITE
-	Hud.flash(Format.short(damage) .. (if combo >= 3 then `  x{combo}` else ""), color)
-end
-
-function Hud.showMerge(level: number)
-	Hud.flash(`Merged {Format.ball(level)}!`, Ui.GOLD)
-	Ui.pop(comboLabel, 1.2)
-end
-
--- Boss bar ---------------------------------------------------------------------------------------
-
-local bossBar = Ui.frame({ Size = UDim2.fromScale(1, 1), BackgroundColor3 = Ui.INK, Visible = false, Parent = bossRegion.frame }, 12)
-local bossFill = Ui.frame({ Size = UDim2.fromScale(1, 1), BackgroundColor3 = Ui.CORAL, Parent = bossBar }, 12)
-local bossLabel = Ui.label({ Size = UDim2.fromScale(1, 1), Parent = bossBar }, 15)
-
-function Hud.setBoss(hp: number, maxHp: number, seconds: number)
-	bossBar.Visible = hp > 0
-	if hp > 0 then
-		bossFill.Size = UDim2.fromScale(math.clamp(hp / math.max(1, maxHp), 0.04, 1), 1)
-		bossLabel.Text = `☄️ MEGA METEOR  {math.ceil(hp)} HP   {Format.time(seconds)}`
 	end
 end
 
--- Walking around -----------------------------------------------------------------------------------
+-- Walking around ----------------------------------------------------------------------------------------------
 
 local playButton = Ui.button({
-	Size = UDim2.fromScale(1, 1), BackgroundColor3 = Ui.CORAL, Text = "▶  BACK TO MY BOARD", TextSize = 22, Visible = false, Parent = walkBar.frame,
-}, 18, function()
+	AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -30), Size = UDim2.fromOffset(280, 62),
+	Text = "BACK TO MY BOARD", TextSize = 22, Visible = false, Parent = gui,
+}, Ui.CORAL, 18, function()
 	Hud.setWalking(false)
 end)
 
@@ -300,125 +304,64 @@ function Hud.setWalking(on: boolean)
 		return
 	end
 	Hud.walking = on
-	for _, part in { info, menu, items, upgrades, comboRegion } do
-		part.frame.Visible = not on
+	canvas.Visible = not on
+	shelf.Visible = not on
+	glow.Visible = danger and not on
+	playButton.root.Visible = on
+	if on then
+		Windows.close()
 	end
-	playButton.Visible = on
 	if Hud.onWalk then
 		Hud.onWalk(on)
 	end
 end
 
--- Layout ----------------------------------------------------------------------------------------------
-
-local function place(target: Region, x: number, y: number, width: number, height: number, scale: number)
-	target.frame.Position = UDim2.fromOffset(math.round(x), math.round(y))
-	target.frame.Size = UDim2.fromOffset(width, height)
-	target.scale.Scale = scale
-end
-
-local function put(object: GuiObject, x: number, y: number, width: number, height: number)
-	object.Position = UDim2.fromOffset(x, y)
-	object.Size = UDim2.fromOffset(width, height)
-end
-
-local function layoutCard(card: Card, tall: boolean)
-	if tall then
-		put(card.icon, 4, 4, 30, 28)
-		put(card.name, 36, 5, 96, 26)
-		card.name.TextSize = 15
-		card.blurb.Visible = false
-		put(card.price, 6, 31, 122, 26)
-	else
-		put(card.icon, 8, 0, 38, 68)
-		put(card.name, 50, 7, 130, 22)
-		card.name.TextSize = 17
-		card.blurb.Visible = true
-		put(card.blurb, 50, 29, 134, 34)
-		put(card.price, 186, 0, 78, 68)
-	end
-end
+-- Layout -----------------------------------------------------------------------------------------------------------
 
 function Hud.layout()
-	local size = gui.AbsoluteSize
-	local w, h = size.X, size.Y
-	if w < 10 or h < 10 then
+	local screen = gui.AbsoluteSize
+	if screen.X < 10 or screen.Y < 10 then
 		return
 	end
-	local tall = w < h
-	for _, card in cards do
-		layoutCard(card, tall)
-	end
-	if tall then
-		local k = math.min(w / 420, h / 700)
-		local left = (w - 420 * k) / 2
-		place(info, left + 8 * k, 4 * k, 404, 92, k)
-		put(waveLabel, 0, 0, 150, 26)
-		put(bestLabel, 0, 24, 150, 16)
-		put(scoreLabel, 0, 38, 190, 32)
-		scoreLabel.TextSize = 28
-		put(coinPill, 176, 0, 128, 34)
-		put(starPill, 310, 0, 94, 34)
-		put(chestMeter, 196, 42, 100, 20)
-		put(novaMeter, 304, 42, 100, 20)
-		menuGrid.CellSize = UDim2.fromOffset(51, 44)
-		menuGrid.CellPadding = UDim2.fromOffset(7, 0)
-		place(menu, left + 8 * k, 74 * k, 404, 44, k)
-		upgradeGrid.CellSize = UDim2.fromOffset(134, 60)
-		upgradeGrid.CellPadding = UDim2.fromOffset(4, 6)
-		place(upgrades, left + 5 * k, h - 132 * k, 412, 126, k)
-		itemGrid.CellSize = UDim2.fromOffset(94, 78)
-		place(items, left + 11 * k, h - 216 * k, 400, 78, k)
-		Hud.boardArea = Rect.new(4 * k, 122 * k, w - 4 * k, h - 220 * k)
-		place(toasts, left + 20 * k, 150 * k, 380, 46, k)
-		place(comboRegion, left + 20 * k, 200 * k, 380, 60, k)
-		place(bossRegion, left + 20 * k, 122 * k, 380, 24, k)
-		place(walkBar, w / 2 - 140 * k, h - 80 * k, 280, 60, k)
-		Windows.layout(k, size)
-	else
-		local k = math.min(h / 640, w / 1080)
-		place(info, 12 * k, 8 * k, 230, 230, k)
-		put(waveLabel, 4, 0, 226, 32)
-		put(bestLabel, 4, 30, 226, 18)
-		put(scoreLabel, 4, 48, 226, 40)
-		scoreLabel.TextSize = 34
-		put(coinPill, 0, 94, 226, 36)
-		put(starPill, 0, 136, 226, 36)
-		put(chestMeter, 0, 180, 226, 22)
-		put(novaMeter, 0, 208, 226, 22)
-		menuGrid.CellSize = UDim2.fromOffset(70, 62)
-		menuGrid.CellPadding = UDim2.fromOffset(8, 8)
-		place(menu, 12 * k, 250 * k, 228, 210, k)
-		upgradeGrid.CellSize = UDim2.fromOffset(272, 68)
-		upgradeGrid.CellPadding = UDim2.fromOffset(6, 6)
-		place(upgrades, w - 284 * k, 60 * k, 272, 440, k)
-		itemGrid.CellSize = UDim2.fromOffset(74, 78)
-		place(items, w - 370 * k, 60 * k, 74, 340, k)
-		Hud.boardArea = Rect.new(250 * k, 6 * k, w - 378 * k, h - 6 * k)
-		local middle = (250 * k + w - 378 * k) / 2
-		place(toasts, middle - 190 * k, 96 * k, 380, 46, k)
-		place(comboRegion, middle - 190 * k, 150 * k, 380, 60, k)
-		place(bossRegion, w - 370 * k, 16 * k, 358, 30, k)
-		place(walkBar, w / 2 - 150 * k, h - 90 * k, 300, 60, k)
-		Windows.layout(k, size)
-	end
+	local k = math.min(screen.X / (WIDTH + 8), screen.Y / (HEIGHT + 8))
+	local x = (screen.X - WIDTH * k) / 2
+	local y = (screen.Y - HEIGHT * k) * 0.35
+	canvasScale.Scale = k
+	canvas.Position = UDim2.fromOffset(math.round(x), math.round(y))
+	shelf.Position = UDim2.fromOffset(0, math.round(y + HEIGHT * k))
+	shelf.Size = UDim2.new(1, 0, 1, 0)
+	Hud.canvas = Rect.new(x, y, x + WIDTH * k, y + HEIGHT * k)
+	Windows.layout(k * 1.12, screen)
 end
 
--- Refresh -----------------------------------------------------------------------------------------------
+-- Refresh ------------------------------------------------------------------------------------------------------------
 
-local lastScore = 0
+local liftBlocked = false
 
 function Hud.setBoard(board: Types.Snapshot)
-	waveLabel.Text = if board.ring > 0 then `Star ring: {board.ring}` else `Wave {board.wave}`
-	scoreLabel.Text = Format.short(board.score)
-	if board.score > lastScore and lastScore > 0 then
-		Ui.pop(scoreLabel, 1.12)
+	totalLabel.Text = Format.long(board.score)
+	if board.score == 0 then
+		Hud.setDamage(nil) -- a new run
 	end
-	lastScore = board.score
-	chestFill.Size = UDim2.fromScale(math.clamp(board.meter / board.meterMax, 0, 1), 1)
-	chestLabel.Text = `Chest {board.meter}/{board.meterMax}`
-	novaFill.Size = UDim2.fromScale(math.clamp(board.charge / Rules.NOVA_CHARGE, 0, 1), 1)
-	novaLabel.Text = if board.nova then "NOVA BALL READY!" else "Nova ball"
+	local top = 0
+	for _, rock in board.rocks do
+		top = math.max(top, rock.y)
+	end
+	danger = board.ring == 0 and top >= Sim.DANGER_Y - 0.1
+	glow.Visible = danger and not Hud.walking
+	liftBlocked = board.ring > 0 or top + Sim.ROW * Rules.LIFT_ROWS >= Sim.DEAD_Y
+	if board.ring > 0 then
+		Hud.announce(`Star ring: {board.ring} shot{if board.ring == 1 then "" else "s"}`)
+	end
+	Hud.refresh()
+end
+
+-- Damage this shot. It turns red hot when it gets big for the current run.
+function Hud.setDamage(damage: number?, hot: boolean?)
+	shotLabel.Text = if damage then Format.long(damage) else ""
+	shotCaption.Text = if damage then "combo" else ""
+	local color = if hot then Ui.GOLD else Ui.WHITE
+	shotLabel.TextColor3, shotCaption.TextColor3 = color, color
 end
 
 function Hud.refresh()
@@ -426,33 +369,19 @@ function Hud.refresh()
 	if not state then
 		return
 	end
-	local coins = ClientState.coins()
-	coinLabel.Text = Format.short(coins)
-	starLabel.Text = Format.short(state.stars)
-	bestLabel.Text = `Best wave {state.best}` .. (if state.friends > 0 then `   +{math.min(state.friends, Rules.MAX_FRIENDS) * 10}% friends` else "")
-	dailyLabel.Text = if state.dailyReady then "CLAIM!" else "Daily"
-	dailyLabel.TextColor3 = if state.dailyReady then Ui.GOLD else Ui.WHITE
-	autoLabel.Text = if state.best < Rules.AUTO_WAVE then `Wave {Rules.AUTO_WAVE}` elseif Hud.auto then "Auto ON" else "Auto";
-	(autoLabel.Parent :: TextButton).BackgroundColor3 = if Hud.auto then Ui.TEAL else Ui.CARD
-	speedLabel.Text = if state.best < Rules.FAST_WAVE and not state.hyperSpeed then `Wave {Rules.FAST_WAVE}` else `{Hud.speed}x`
+	tasksBadge.Visible = ClientState.waiting() > 0
+	vip.root.Visible = not state.vip
+	for i, icons in shardIcons do
+		icons.full.Visible = i <= state.shards
+		icons.empty.Visible = i > state.shards
+	end
 	for _, item in Rules.Items do
-		local count = state.items[item.id]
-		itemCounts[item.id].Text = if count > 0 then `x{count}` else "+";
-		(itemCounts[item.id].Parent :: TextButton).BackgroundColor3 = if count > 0 then Ui.CORAL else Ui.GREY
+		local amount = state.items[item.id]
+		local button = itemButtons[item.id]
+		button.label.Text = if amount > 0 then tostring(amount) else "+"
+		button.paint(if item.id == "lift" and liftBlocked then Ui.GREY else Ui.MINT)
 	end
-	for _, upgrade in Rules.Upgrades do
-		local card = cards[upgrade.id]
-		local level = state.up[upgrade.id]
-		local full = level >= upgrade.max
-		local price = Rules.price(upgrade, level)
-		local canBuy = not full and coins >= price
-		card.name.Text = `{upgrade.name} {level}`
-		card.blurb.Text = upgrade.describe(if full or upgrade.id == "power" then level else level + 1)
-		card.price.Text = if full then "MAX" else Format.short(price)
-		card.price.TextColor3 = if canBuy then Ui.INK else Ui.MUTED
-		card.button.BackgroundColor3 = if canBuy then Ui.TEAL else Ui.CARD
-		card.blurb.TextColor3 = if canBuy then Ui.INK else Ui.MUTED
-	end
+	showQuest(state)
 end
 
 local function onNotify(kind: string, data: any)
@@ -460,17 +389,13 @@ local function onNotify(kind: string, data: any)
 		Hud.toast(tostring(data))
 	elseif kind == "loot" then
 		Hud.showLoot(data)
-	elseif kind == "offline" then
-		Hud.toast(`Welcome back! Your board earned 💰 {Format.short(data)}`, Ui.GOLD)
+	elseif kind == "league" then
+		Windows.setLeague(data)
+	elseif kind == "prize" then
+		Windows.spinTo(data.pick, data.level)
 	elseif kind == "runEnded" then
 		Sounds.play("Clear")
-		Hud.toast(`Run over at wave {data.wave}: +⭐ {data.stars}`, Ui.GOLD)
-		if data.stars > 0 then
-			Windows.open("perks")
-		end
-	elseif kind == "boss" then
-		Sounds.play("Clear")
-		Hud.toast(`Mega Meteor smashed! +⭐ {data.stars}  {Rules.ItemById[data.item].icon} {Rules.ItemById[data.item].name}`, Ui.GOLD)
+		Windows.showResult(data)
 	end
 end
 
@@ -482,21 +407,18 @@ function Hud.start()
 			Hud.onUse(id)
 		end
 	end
+	Windows.onWalk = function()
+		Hud.setWalking(true)
+	end
 	Hud.layout()
 	gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(Hud.layout)
 	ClientState.Changed:Connect(Hud.refresh)
 	Hud.refresh()
 	NotifyRemote.OnClientEvent:Connect(onNotify)
-
-	local boss = Workspace:WaitForChild("Boss")
-	task.spawn(function()
-		while true do
-			local hp = (boss:GetAttribute("Hp") or 0) :: number
-			local ends = (boss:GetAttribute("EndsAt") or 0) :: number
-			Hud.setBoss(hp, (boss:GetAttribute("MaxHp") or 1) :: number, ends - Workspace:GetServerTimeNow())
-			task.wait(0.25)
-		end
-	end)
+	-- The danger glow breathes.
+	for _, edge in glow:GetChildren() do
+		TweenService:Create(edge, TweenInfo.new(0.6, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { BackgroundTransparency = 0.6 }):Play()
+	end
 end
 
 return Hud

@@ -4,22 +4,26 @@
 local Sim = require("./Sim")
 local Board = require("./Board")
 
+export type Counts = { [string]: number }
+
 export type SaveData = {
 	version: number,
-	coins: number,
-	stars: number,
-	up: { [string]: number },
-	perks: { [string]: number },
-	items: { [string]: number },
+	items: Counts,
 	board: Board.Board?,
-	best: number, -- best wave ever
+	best: number, -- best score in one run
+	bestRow: number,
 	top: number, -- highest ball level ever
-	merges: number,
 	runs: number,
+	shards: number, -- towards the next vault
+	counts: Counts, -- everything ever done: shots, merges, chests, used, broken
+	day: number, -- which day the daily tasks below belong to
+	dayCounts: Counts,
+	dayDone: { [string]: boolean }, -- tasks already collected
+	dayGifts: number, -- gifts opened on the track
+	goals: Counts, -- achievement steps already collected
+	strongBalls: number, -- bought balls that still have to be handed over
 	skins: { [string]: boolean },
 	skin: string,
-	dailyDay: number, -- how many rewards claimed in a row
-	dailyLast: number, -- the day number of the last claim
 	lastSeen: number,
 	gifted: boolean, -- got the starting power-ups
 	receipts: { string }, -- Robux purchases already handed over
@@ -27,62 +31,61 @@ export type SaveData = {
 
 -- What your own client gets about you.
 export type PlayerState = {
-	coins: number,
-	stars: number,
-	up: { [string]: number },
-	perks: { [string]: number },
-	items: { [string]: number },
+	items: Counts,
 	best: number,
+	bestRow: number,
 	top: number,
-	runs: number,
+	shards: number,
+	counts: Counts,
+	dayCounts: Counts,
+	dayDone: { [string]: boolean },
+	dayGifts: number,
+	dayEnds: number, -- os.time when new tasks come
+	goals: Counts,
 	skins: { [string]: boolean },
 	skin: string,
-	dailyDay: number,
-	dailyReady: boolean,
-	doubleCoins: boolean,
-	hyperSpeed: boolean,
-	friends: number,
-	starsNow: number, -- what ending the run would pay
+	vip: boolean,
 }
 
 -- Everything needed to draw a board and to work out its next shot.
 export type Snapshot = {
-	wave: number,
+	row: number,
 	turn: number,
 	balls: { number },
 	rocks: { Sim.Rock },
+	marks: { Board.Mark },
 	seed: number,
-	charge: number,
 	score: number,
 	over: boolean,
 	ring: number,
-	meter: number,
-	meterMax: number,
-	bounces: number,
-	blast: number,
 	drop: number,
-	nova: boolean,
+	prize: number,
 	skin: string,
+	gold: boolean, -- VIP: golden launcher
 }
 
-export type Loot = { coins: number, items: { [string]: number }, skin: string? }
+-- What a shot, power-up or purchase gave you.
+export type Loot = {
+	items: Counts,
+	shards: number,
+	vault: boolean, -- five shards came together
+	skin: string?,
+}
 
 export type BoardMessage = {
 	kind: string, -- "set", "shot" or "leave"
 	slot: number,
 	userId: number,
-	name: string,
 	board: Snapshot?, -- the board after this message
 	aim: number?, -- shot
-	speed: number?, -- shot
+	line: { number }?, -- shot: the tube before its balls merged
+	steps: { number }?, -- shot: each merge in the tube, see Sim.mergeLine
 	fx: string?, -- set: which power-up was used, or "run" for a new run
 	-- only sent to the board's owner:
 	state: PlayerState?,
 	loot: Loot?,
 	cleared: boolean?,
-	line: { number }?, -- shot: the rack before its balls merged
-	steps: { number }?, -- shot: each merge in the rack, see Sim.mergeLine
-	bigBall: number?, -- made a bigger ball than ever this run
+	deep: boolean?,
 }
 
 return {}

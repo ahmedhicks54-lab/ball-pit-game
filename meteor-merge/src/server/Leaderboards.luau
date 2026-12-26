@@ -1,5 +1,6 @@
 --!strict
--- Leaderboards: the two all-time top 10 boards in the plaza.
+-- Leaderboards: the all-time top 10, on the boards in the plaza and in the
+-- League window.
 
 local DataStoreService = game:GetService("DataStoreService")
 local Players = game:GetService("Players")
@@ -21,17 +22,19 @@ type Chart = {
 	show: (number) -> string,
 }
 
--- Ball numbers get far too big to sort, so that board stores how many times
--- the ball has doubled and turns it back into a number to show it.
+-- Both numbers get far too big to sort as they are, so the lists store how many
+-- digits they have (very finely) and turn that back into a number to show it.
+local FINE = 1e13
+
 local CHARTS: { Chart } = {
 	{
-		title = "HIGHEST WAVE",
-		store = "MeteorMergeBestWave",
+		title = "BEST SCORE",
+		store = "MeteorMergeBestScore",
 		read = function(profile)
-			return profile.data.best
+			return math.floor(math.log10(profile.data.best + 1) * FINE)
 		end,
 		show = function(value)
-			return `Wave {value}`
+			return Format.short(math.round(10 ^ (value / FINE) - 1))
 		end,
 	},
 	{
@@ -45,6 +48,10 @@ local CHARTS: { Chart } = {
 		end,
 	},
 }
+
+type Row = { name: string, score: string }
+local league: { Row } = {} -- the first chart, for the League window
+local lastAsked: { [Player]: number } = {}
 
 local names: { [number]: string } = {}
 
@@ -77,8 +84,13 @@ local function refresh(index: number, chart: Chart)
 		return
 	end
 	local lines = {}
+	local rows: { Row } = {}
 	for rank, entry in page do
+		table.insert(rows, { name = nameOf(tonumber(entry.key) or 0), score = chart.show(entry.value) })
 		table.insert(lines, `{rank}. {nameOf(tonumber(entry.key) or 0)}  -  {chart.show(entry.value)}`)
+	end
+	if index == 1 then
+		league = rows
 	end
 	WorldBuilder.setLeaderboard(index, chart.title, if #lines > 0 then table.concat(lines, "\n") else "Be the first!")
 end
@@ -87,6 +99,17 @@ function Leaderboards.start()
 	for index, chart in CHARTS do
 		WorldBuilder.setLeaderboard(index, chart.title, "Be the first!")
 	end
+	local remotes = ReplicatedStorage:WaitForChild("Remotes")
+	local notify = remotes:WaitForChild("Notify") :: RemoteEvent;
+	(remotes:WaitForChild("Action") :: RemoteEvent).OnServerEvent:Connect(function(player: Player, name: any)
+		if name == "league" and os.clock() - (lastAsked[player] or -10) > 1 then
+			lastAsked[player] = os.clock()
+			notify:FireClient(player, "league", league)
+		end
+	end)
+	Players.PlayerRemoving:Connect(function(player)
+		lastAsked[player] = nil
+	end)
 	task.spawn(function()
 		task.wait(5)
 		while PlayerData.isSaving() do

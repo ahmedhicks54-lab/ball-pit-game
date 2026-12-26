@@ -10,7 +10,9 @@ local Types = require(ReplicatedStorage.Shared.Types)
 local BoardView = require(script.Parent.BoardView)
 local ClientState = require(script.Parent.ClientState)
 
-local BoardRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Board") :: RemoteEvent
+local Remotes = ReplicatedStorage:WaitForChild("Remotes")
+local BoardRemote = Remotes:WaitForChild("Board") :: RemoteEvent
+local StateRemote = Remotes:WaitForChild("State") :: RemoteEvent
 
 local WATCH_DISTANCE = 170 -- other boards only move when you're this close
 
@@ -56,8 +58,7 @@ local function onMessage(message: Types.BoardMessage)
 		return
 	end
 	if message.state then
-		local loot = message.loot
-		ClientState.apply(message.state, if loot and view.volley then loot.coins else 0)
+		ClientState.apply(message.state)
 	end
 	view:receive(message)
 	if not Boards.own then
@@ -68,6 +69,7 @@ end
 
 function Boards.start()
 	BoardRemote.OnClientEvent:Connect(onMessage)
+	StateRemote.OnClientEvent:Connect(ClientState.apply)
 	RunService.RenderStepped:Connect(function(dt)
 		for _, view in views do
 			if view == Boards.own or view.volley or canSee(view) then

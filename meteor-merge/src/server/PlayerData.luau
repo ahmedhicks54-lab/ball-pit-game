@@ -22,13 +22,14 @@ local RunService = game:GetService("RunService")
 local Shared = game:GetService("ReplicatedStorage").Shared
 local Rules = require(Shared.Rules)
 local Sim = require(Shared.Sim)
+local Shapes = require(Shared.Shapes)
 local Skins = require(Shared.Skins)
 local Types = require(Shared.Types)
 
 type SaveData = Types.SaveData
 
 local STORE_NAME = "MeteorMergePlayerData"
-local SCHEMA_VERSION = 1
+local SCHEMA_VERSION = 2
 local AUTOSAVE_INTERVAL = 60
 local LOCK_EXPIRY = 30 * 60 -- seconds
 local MAX_ATTEMPTS = 5
@@ -49,6 +50,9 @@ export type Profile = {
 }
 
 local PlayerData = {}
+
+-- Everything that is counted for tasks and achievements.
+PlayerData.COUNTS = { "shots", "merges", "chests", "used", "broken" }
 
 local profiles: { [Player]: Profile } = {}
 -- Saves that are still running. When the last player leaves, Roblox shuts the
@@ -75,20 +79,22 @@ local MAX_NUMBER = 1e300
 local function defaultData(): SaveData
 	return {
 		version = SCHEMA_VERSION,
-		coins = 0,
-		stars = 0,
-		up = {},
-		perks = {},
 		items = {},
 		board = nil,
-		best = 1,
+		best = 0,
+		bestRow = 0,
 		top = 1,
-		merges = 0,
 		runs = 1,
+		shards = 0,
+		counts = {},
+		day = 0,
+		dayCounts = {},
+		dayDone = {},
+		dayGifts = 0,
+		goals = {},
+		strongBalls = 0,
 		skins = { [Skins.DEFAULT] = true },
 		skin = Skins.DEFAULT,
-		dailyDay = 0,
-		dailyLast = 0,
 		lastSeen = os.time(),
 		gifted = false,
 		receipts = {},
@@ -123,33 +129,48 @@ local function sanitizeBoard(raw: any): any
 		return nil
 	end
 	local rocks = {}
-	for _, rock in raw.rocks do
-		if typeof(rock) ~= "table" then
-			return nil
+	for index, rock in raw.rocks do
+		if typeof(rock) ~= "table" or typeof(rock.y) ~= "number" or typeof(rock.k) ~= "number" then
+			return nil -- also catches boards from version 1, which looked different
 		end
 		table.insert(rocks, {
-			c = asInt(rock.c, 1, 1, Sim.COLUMNS),
-			r = asInt(rock.r, 1, 1, Sim.ROWS + 2),
+			id = asInt(rock.id, index, 1, 1e9),
+			x = asNumber(rock.x, 1, 0, Sim.WIDTH),
+			y = asNumber(rock.y, 1, 0, Sim.HEIGHT * 2),
 			hp = asNumber(rock.hp, 1, 1, MAX_NUMBER),
 			max = asNumber(rock.max, 1, 1, MAX_NUMBER),
-			k = asInt(rock.k, Sim.BOX, 1, Sim.STAR),
-			g = if rock.g == true then true else nil,
+			k = asInt(rock.k, 1, 1, Shapes.BOULDER),
+			a = asInt(rock.a, 1, 1, #Shapes.TURNS),
+			w = asNumber(rock.w, 1, 0, Sim.WIDTH),
+			f = asNumber(rock.f, 1, 0.3, 1),
+			c = if typeof(rock.c) == "number" then asInt(rock.c, 1, 1, Sim.ONE_BALL) else nil,
+			p = if rock.p == true then true else nil,
+			u = if rock.u == true then true else nil,
 			t = if typeof(rock.t) == "number" then asInt(rock.t, 1, 1, 10) else nil,
+			m = if typeof(rock.m) == "number" then (if rock.m < 0 then -1 else 1) else nil,
 		})
 	end
+	local marks = {}
+	for _, mark in asTable(raw.marks) do
+		if typeof(mark) == "table" then
+			table.insert(marks, { y = asNumber(mark.y, 1, 0, Sim.HEIGHT * 2), row = asInt(mark.row, 1, 1, 1e6) })
+		end
+	end
 	return {
-		wave = asInt(raw.wave, 1, 1, 1e6),
+		row = asInt(raw.row, 1, 1, 1e6),
 		turn = asInt(raw.turn, 1, 1, 1e9),
 		balls = balls,
 		rocks = rocks,
+		marks = marks,
 		seed = asInt(raw.seed, 1, 1, 2 ^ 31),
-		charge = asInt(raw.charge, 0, 0, Rules.NOVA_CHARGE),
 		score = asNumber(raw.score, 0, 0, MAX_NUMBER),
 		top = asInt(raw.top, 1, 1, Sim.MAX_LEVEL),
 		over = raw.over == true,
 		ring = asInt(raw.ring, 0, 0, 10),
-		meter = asInt(raw.meter, 0, 0, 1000),
-		chest = raw.chest == true,
+		big = asInt(raw.big, 1, 1, 1e6),
+		deep = asInt(raw.deep, 1, 1, 1e6),
+		nextId = asInt(raw.nextId, 1e6, 1, 1e9),
+		prize = asInt(raw.prize, 0, 0, Sim.MAX_LEVEL),
 	}
 end
 
@@ -160,22 +181,31 @@ local function sanitize(raw: any): SaveData
 	if typeof(raw) ~= "table" then
 		raw = {} -- a new player
 	end
-	data.coins = asNumber(raw.coins, 0, 0, MAX_NUMBER)
-	data.stars = asInt(raw.stars, 0, 0, 1e12)
-	for _, upgrade in Rules.Upgrades do
-		data.up[upgrade.id] = asInt(asTable(raw.up)[upgrade.id], 0, 0, upgrade.max)
-	end
-	for _, perk in Rules.Perks do
-		data.perks[perk.id] = asInt(asTable(raw.perks)[perk.id], 0, 0, perk.max)
-	end
 	for _, item in Rules.Items do
 		data.items[item.id] = asInt(asTable(raw.items)[item.id], 0, 0, 1e6)
 	end
 	data.board = sanitizeBoard(raw.board)
-	data.best = asInt(raw.best, 1, 1, 1e6)
+	-- Version 1 counted waves here, so its "best" is not a score.
+	if raw.version == SCHEMA_VERSION then
+		data.best = asNumber(raw.best, 0, 0, MAX_NUMBER)
+	end
+	data.bestRow = asInt(raw.bestRow, 0, 0, 1e6)
 	data.top = asInt(raw.top, 1, 1, Sim.MAX_LEVEL)
-	data.merges = asInt(raw.merges, 0, 0, 1e15)
 	data.runs = asInt(raw.runs, 1, 1, 1e9)
+	data.shards = asInt(raw.shards, 0, 0, Rules.SHARDS - 1)
+	for _, name in PlayerData.COUNTS do
+		data.counts[name] = asInt(asTable(raw.counts)[name], 0, 0, 1e12)
+		data.dayCounts[name] = asInt(asTable(raw.dayCounts)[name], 0, 0, 1e9)
+	end
+	data.day = asInt(raw.day, 0, 0, 1e6)
+	for _, entry in Rules.Tasks do
+		data.dayDone[entry.id] = asTable(raw.dayDone)[entry.id] == true
+	end
+	data.dayGifts = asInt(raw.dayGifts, 0, 0, #Rules.Gifts)
+	for _, goal in Rules.Goals do
+		data.goals[goal.id] = asInt(asTable(raw.goals)[goal.id], 0, 0, 1000)
+	end
+	data.strongBalls = asInt(raw.strongBalls, 0, 0, 1000)
 	for id, owned in asTable(raw.skins) do
 		if owned == true and Skins.ById[id] then
 			data.skins[id] = true
@@ -184,8 +214,6 @@ local function sanitize(raw: any): SaveData
 	if typeof(raw.skin) == "string" and data.skins[raw.skin] then
 		data.skin = raw.skin
 	end
-	data.dailyDay = asInt(raw.dailyDay, 0, 0, 1e6)
-	data.dailyLast = asInt(raw.dailyLast, 0, 0, 1e6)
 	data.lastSeen = asInt(raw.lastSeen, os.time(), 0, 1e11)
 	data.gifted = raw.gifted == true
 	for _, id in asTable(raw.receipts) do
@@ -261,7 +289,7 @@ local function tryLoad(key: string): (boolean, SaveData?)
 				return nil -- someone else holds it; cancel the write
 			end
 			loaded = sanitize(record.data)
-						return { data = deepCopy(loaded), lock = { jobId = jobId, time = os.time() } }
+			return { data = deepCopy(loaded), lock = { jobId = jobId, time = os.time() } }
 		end)
 	end)
 	if not ok then

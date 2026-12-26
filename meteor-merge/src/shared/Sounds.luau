@@ -40,8 +40,10 @@ export type SoundName =
 	"Hit" | "Fuse" | "Break" | "Chest" | "Item" | "Buy" | "Click" | "Clear" | "Over" | "Boss" | "Music"
 
 
+Sounds.effects = true -- switched off in the settings window
 
 local templates: { [string]: Sound } = {}
+local loops: { Sound } = {}
 
 local function toAssetId(raw: string): string?
 	if raw == "" then
@@ -74,7 +76,7 @@ end
 -- Plays a one-shot sound for the local player (client only). Overlapping
 -- plays are fine. Does nothing if the sound has no id yet.
 function Sounds.play(name: SoundName, pitch: number?)
-	local template = getTemplate(name)
+	local template = if Sounds.effects then getTemplate(name) else nil
 	if not template then
 		return
 	end
@@ -93,7 +95,14 @@ function Sounds.loop(name: SoundName): Sound?
 	sound.Looped = true
 	sound.Parent = SoundService
 	sound:Play()
+	table.insert(loops, sound)
 	return sound
+end
+
+function Sounds.setMusic(on: boolean)
+	for _, sound in loops do
+		sound.Playing = on
+	end
 end
 
 return Sounds

@@ -1,5 +1,5 @@
 --!strict
--- WorldBuilder: builds the plaza and the empty boards. Rocks, balls and effects
+-- WorldBuilder: builds the plaza and the empty boards. Blocks, balls and effects
 -- are drawn by each player's own device (client/BoardView).
 
 local Lighting = game:GetService("Lighting")
@@ -9,12 +9,13 @@ local Workspace = game:GetService("Workspace")
 local Sim = require(ReplicatedStorage.Shared.Sim)
 local Layout = require(ReplicatedStorage.Shared.Layout)
 
-local NIGHT = Color3.fromRGB(34, 26, 84)
-local FIELD = Color3.fromRGB(104, 82, 214)
-local LANE = Color3.fromRGB(118, 96, 228)
-local FRAME = Color3.fromRGB(238, 230, 255)
-local TUBE = Color3.fromRGB(110, 235, 220)
-local CORAL = Color3.fromRGB(255, 120, 110)
+local NIGHT = Color3.fromRGB(44, 28, 96)
+local FIELD_TOP = Color3.fromRGB(150, 118, 255)
+local FIELD_LOW = Color3.fromRGB(98, 66, 226)
+local RIM = Color3.fromRGB(255, 240, 222)
+local RIM_SIDE = Color3.fromRGB(232, 190, 186)
+local TROUGH = Color3.fromRGB(196, 170, 236)
+local CORAL = Color3.fromRGB(255, 104, 92)
 local GOLD = Color3.fromRGB(255, 200, 80)
 local FONT = Enum.Font.FredokaOne
 
@@ -76,6 +77,29 @@ function WorldBuilder.standCFrame(slot: number): CFrame
 	return Layout.standCFrame(slot)
 end
 
+-- Points along a rounded line: straight to each corner, then round it.
+-- Corners are { x, y, radius } in board units; radius 0 is an end.
+local function rounded(corners: { { number } }): { Vector2 }
+	local points = {}
+	for i, corner in corners do
+		local here = Vector2.new(corner[1], corner[2])
+		if corner[3] == 0 then
+			table.insert(points, here)
+			continue
+		end
+		local before = Vector2.new(corners[i - 1][1], corners[i - 1][2])
+		local after = Vector2.new(corners[i + 1][1], corners[i + 1][2])
+		local from, to = here + (before - here).Unit * corner[3], here + (after - here).Unit * corner[3]
+		for step = 0, 5 do
+			-- A smooth bend from one side to the other
+			local t = step / 5
+			local a, b = from:Lerp(here, t), here:Lerp(to, t)
+			table.insert(points, a:Lerp(b, t))
+		end
+	end
+	return points
+end
+
 -- Builds a board the first time someone gets that slot.
 function WorldBuilder.ensureBoard(slot: number)
 	if boards[slot] then
@@ -84,56 +108,74 @@ function WorldBuilder.ensureBoard(slot: number)
 	local at = Layout.slotCFrame(slot)
 	local folder = Instance.new("Folder")
 	folder.Name = "Board" .. slot
-	local W, H, T = Layout.BOARD_WIDTH, Layout.BOARD_HEIGHT, Layout.TUBE
-	local bottom, top = -Layout.GUTTER, H + Layout.RACK
-	local middle, tall = (bottom + top) / 2, top - bottom
+	local S, FIELD_Z = Layout.SCALE, Layout.FIELD_Z
 
-	local function bar(name: string, x: number, y: number, w: number, h: number, color: Color3, material: Enum.Material?): Part
-		return part(folder, name, Vector3.new(w, h, 3.4), at * CFrame.new(x, y, 0), color, material)
-	end
-	part(folder, "Back", Vector3.new(W + T * 2 + 1.6, tall + 1.6, 1), at * CFrame.new(W / 2, middle, -2.2), NIGHT)
-	part(folder, "Field", Vector3.new(W, H, 0.4), at * CFrame.new(W / 2, H / 2, -1.6), FIELD)
-	for c = 2, Sim.COLUMNS, 2 do
-		local stripe = part(
-			folder, "Lane", Vector3.new(Sim.CELL * Layout.SCALE, H, 0.1),
-			at * CFrame.new((c - 0.5) * Sim.CELL * Layout.SCALE, H / 2, -1.38), LANE
-		)
-		stripe.CanCollide = false
-	end
-	-- The inner walls and shelf are shallow, so they never hide a ball or rock.
-	local function thin(name: string, x: number, y: number, w: number, h: number)
-		part(folder, name, Vector3.new(w, h, 1), at * CFrame.new(x, y, -1.1), FRAME)
-	end
-	thin("WallLeft", -0.3, H / 2, 0.6, H)
-	thin("WallRight", W + 0.3, H / 2, 0.6, H)
-	thin("RackShelf", W / 2, H + 0.2, W, 0.4)
-	bar("OuterLeft", -T - 0.4, middle, 0.8, tall + 1.6, FRAME)
-	bar("OuterRight", W + T + 0.4, middle, 0.8, tall + 1.6, FRAME)
-	bar("Top", W / 2, top + 0.4, W + T * 2, 0.8, FRAME)
-	bar("Bottom", W / 2, bottom - 0.4, W + T * 2, 0.8, FRAME)
-	-- Glowing strips at the back of the tubes the balls ride up
-	for _, x in { -T / 2 - 0.3, W + T / 2 + 0.3 } do
-		part(folder, "Tube", Vector3.new(0.5, H, 0.2), at * CFrame.new(x, H / 2, -1.6), TUBE, Enum.Material.Neon)
-	end
-	-- The line rocks must not cross
-	local lineY = (Sim.FLOOR + (Sim.ROWS - 1) * Sim.CELL) * Layout.SCALE
-	for i = 0, 6 do
-		part(folder, "Line", Vector3.new(2.4, 0.35, 0.2), at * CFrame.new(i * 4 + 2, lineY, -1.3), CORAL, Enum.Material.Neon)
+	-- A wall that follows the points, with a fat glossy pipe along its top.
+	local function rail(points: { Vector2 }, thick: number, low: number, high: number, pipe: number)
+		for i = 1, #points - 1 do
+			local a, b = points[i] * S, points[i + 1] * S
+			local length = (b - a).Magnitude
+			local middle = (a + b) / 2
+			local along = at * CFrame.new(middle.X, middle.Y, 0) * CFrame.Angles(0, 0, math.atan2(b.Y - a.Y, b.X - a.X))
+			part(folder, "Wall", Vector3.new(length + thick * 0.25, thick, high - low), along * CFrame.new(0, 0, (low + high) / 2), RIM_SIDE)
+			part(folder, "Rim", Vector3.new(length, pipe, pipe), along * CFrame.new(0, 0, high), RIM).Shape = Enum.PartType.Cylinder
+			part(folder, "Joint", Vector3.one * pipe, at * CFrame.new(b.X, b.Y, high), RIM).Shape = Enum.PartType.Ball
+		end
+		local first = points[1] * S
+		part(folder, "Joint", Vector3.one * pipe, at * CFrame.new(first.X, first.Y, high), RIM).Shape = Enum.PartType.Ball
 	end
 
-	-- The launcher
-	local mouth = part(folder, "Launcher", Vector3.new(1.6, 4.6, 4.6), at * CFrame.new(W / 2, H - 0.7, -0.4) * CFrame.Angles(0, 0, math.pi / 2), CORAL)
-	mouth.Shape = Enum.PartType.Cylinder
-	local lip = part(folder, "LauncherLip", Vector3.new(0.7, 5.4, 5.4), at * CFrame.new(W / 2, H - 1.7, -0.4) * CFrame.Angles(0, 0, math.pi / 2), GOLD)
-	lip.Shape = Enum.PartType.Cylinder
+	local W, H = Sim.WIDTH, Sim.HEIGHT
+	local out = 0.35 -- the rim stands this far outside the playing field
+	local slope = W * Sim.SLOPE
+	-- The tray: up the left side from the door, round the top, and back along
+	-- the sloping floor.
+	rail(rounded({
+		{ -out, 1.35, 0 }, { -out, H + out, 1.9 }, { W + out, H + out, 1.9 }, { W + out, slope - out, 1.7 }, { -0.9, -out - 0.08, 0 },
+	}), 1.3, FIELD_Z, 1, 1.5)
+
+	-- The floor of the tray: a gradient on an invisible plate, so its corners are round
+	local plate = part(folder, "Field", Vector3.new((W + out * 2) * S, (H + out * 2) * S, 0.2), at * CFrame.new(W / 2 * S, H / 2 * S, FIELD_Z), NIGHT)
+	plate.Transparency = 1
+	local field = Instance.new("Frame")
+	field.Size = UDim2.fromScale(1, 1)
+	field.BorderSizePixel = 0
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 100)
+	corner.Parent = field
+	local gradient = Instance.new("UIGradient")
+	gradient.Color = ColorSequence.new(FIELD_TOP, FIELD_LOW)
+	gradient.Rotation = 90
+	gradient.Parent = field
+	field.BackgroundColor3 = Color3.new(1, 1, 1)
+	field.Parent = surface(plate, Enum.NormalId.Back)
+
+	-- The ball tube: a trough with a rail on its outer side
+	local X, Y, R = Layout.TUBE_X, Layout.TUBE_Y, Layout.TUBE_TURN
+	local tube = rounded({ { X, -0.2, 0 }, { X, Y, R }, { Sim.LAUNCH_X, Y, 0 } })
+	for i = 1, #tube - 1 do
+		local a, b = tube[i] * S, tube[i + 1] * S
+		local middle = (a + b) / 2
+		part(folder, "Trough", Vector3.new((b - a).Magnitude + 0.7, 2.7, 0.4),
+			at * CFrame.new(middle.X, middle.Y, -1.9) * CFrame.Angles(0, 0, math.atan2(b.Y - a.Y, b.X - a.X)), TROUGH)
+	end
+	local side = 0.78
+	rail(rounded({
+		{ -0.9, -out - 0.08, 0 }, { X - side, -out - 0.12, 0.6 }, { X - side, Y + side, R + 0.6 }, { Sim.LAUNCH_X - 0.6, Y + side, 0 },
+	}), 0.8, -2, 0.5, 0.95)
+	rail(rounded({
+		{ X + side, 1.35, 0 }, { X + side, Y - side, 0.7 }, { Sim.LAUNCH_X - 0.6, Y - side, 0 },
+	}), 0.5, -2, 0.2, 0.6)
+	-- The little door the balls roll out of
+	part(folder, "Door", Vector3.new(0.5, 2.4, 2), at * CFrame.new(-out * S, 0.75 * S, -0.6) * CFrame.Angles(0, 0, 0.35), CORAL)
 
 	-- Pedestal, standing pad and name sign
-	part(folder, "Pedestal", Vector3.new(W + T * 2 - 4, Layout.BASE_HEIGHT + bottom - 0.8, 5),
-		at * CFrame.new(W / 2, (bottom - 0.8 - Layout.BASE_HEIGHT) / 2, -0.5), Color3.fromRGB(70, 54, 150))
-	local pad = (at * CFrame.new(W / 2, -Layout.BASE_HEIGHT, 14)).Position
+	part(folder, "Pedestal", Vector3.new(16, Layout.BASE_HEIGHT - 1.4, 5),
+		at * CFrame.new(W / 2 * S, -Layout.BASE_HEIGHT / 2 - 0.7, -1.5), Color3.fromRGB(92, 62, 178))
+	local pad = (at * CFrame.new(W / 2 * S, -Layout.BASE_HEIGHT, 14)).Position
 	disc(folder, "Pad", 7, 0.6, pad + Vector3.new(0, 0.6, 0), GOLD)
 	disc(folder, "PadTop", 6, 0.7, pad + Vector3.new(0, 0.7, 0), Color3.fromRGB(94, 72, 190))
-	local signPart = part(folder, "Sign", Vector3.new(24, 3.8, 0.6), at * CFrame.new(W / 2, (bottom - 0.8 - Layout.BASE_HEIGHT) / 2, 2.3), CORAL)
+	local signPart = part(folder, "Sign", Vector3.new(18, 3, 0.6), at * CFrame.new(W / 2 * S, -3.9, 1.4), CORAL)
 	local sign = text(surface(signPart, Enum.NormalId.Back), {
 		Size = UDim2.fromScale(0.92, 0.8),
 		Position = UDim2.fromScale(0.04, 0.1),
@@ -205,7 +247,7 @@ local function buildPlaza()
 
 	-- Leaderboards in the middle, readable from both sides
 	local slab = part(world, "Leaderboards", Vector3.new(34, 18, 1.5), CFrame.new(0, 11, 0), NIGHT)
-	part(world, "LeaderboardsTop", Vector3.new(35, 1, 2.2), CFrame.new(0, 20.4, 0), FRAME)
+	part(world, "LeaderboardsTop", Vector3.new(35, 1, 2.2), CFrame.new(0, 20.4, 0), RIM)
 	for _, face in { Enum.NormalId.Front, Enum.NormalId.Back } do
 		local gui = surface(slab, face)
 		for column = 0, 1 do

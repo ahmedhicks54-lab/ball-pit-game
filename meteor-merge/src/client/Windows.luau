@@ -1,11 +1,15 @@
 --!strict
--- Windows: the pop-up windows (perks, skins, daily gift, shop, save your run).
+-- Windows: every pop-up (tasks, league, shop, settings, save your run, the
+-- reward dial for a new ball, and the end of a run).
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local TweenService = game:GetService("TweenService")
 
 local Shared = ReplicatedStorage.Shared
 local Rules = require(Shared.Rules)
 local Skins = require(Shared.Skins)
+local Format = require(Shared.Format)
+local Sounds = require(Shared.Sounds)
 local Monetization = require(Shared.Monetization)
 local ClientState = require(script.Parent.ClientState)
 local Purchases = require(script.Parent.Purchases)
@@ -13,291 +17,510 @@ local Ui = require(script.Parent.Ui)
 
 local ActionRemote = ReplicatedStorage:WaitForChild("Remotes"):WaitForChild("Action") :: RemoteEvent
 
-local WIDTH, HEIGHT = 420, 520
+local WIDTH, HEIGHT = 470, 700
+local INSIDE = WIDTH - 40 -- the list, minus its scroll bar
 
 local Windows = {}
 
-local gui: ScreenGui
 local shade: Frame
 local holder: Frame
 local scaler: UIScale
-local titleLabel: TextLabel
-local closeButton: TextButton
+local banner: Ui.Button
+local tabButtons: { Ui.Button } = {}
+local closeButton: Ui.Button
 local list: ScrollingFrame
+local stage: Frame -- the reward dial, without a window around it
+local stageScale: UIScale
 local openName: string? = nil
-local builders: { [string]: () -> () } = {}
+local tab = 1
 local shopFocus: string? = nil
+local prizeLevel = 0
+local league: { { name: string, score: string } }? = nil
+local result: any = nil
+local builders: { [string]: () -> () } = {}
 
 Windows.onUse = nil :: ((string) -> ())? -- set by the Hud: use a power-up
+Windows.onWalk = nil :: (() -> ())?
+Windows.isRescue = false -- the run is over until it is saved or ended
 
-local function clear()
-	for _, child in list:GetChildren() do
-		if child:IsA("GuiObject") then
-			child:Destroy()
-		end
-	end
-end
+local TABS: { [string]: { string } } = {
+	tasks = { "Daily Tasks", "Goals" },
+	shop = { "Shop", "Planets" },
+	league = { "League" },
+	settings = { "Settings" },
+	rescue = { "Out of space!" },
+	result = { "Run over" },
+}
+
+-- Short windows; the others use the full height.
+local HEIGHTS: { [string]: number } = { rescue = 520, result = 430, settings = 590, league = 620 }
 
 local order = 0
 local function row(height: number, color: Color3?): Frame
 	order += 1
-	return Ui.frame({
-		Size = UDim2.new(1, 0, 0, height),
-		BackgroundColor3 = color or Ui.CARD,
-		LayoutOrder = order,
-		Parent = list,
-	}, 14)
+	local frame = Ui.frame({ Size = UDim2.new(1, -4, 0, height), BackgroundColor3 = color or Ui.CARD, LayoutOrder = order, Parent = list }, 16)
+	Ui.outline(frame, Ui.BROWN, 3)
+	return frame
 end
 
-local function note(text: string, height: number?): TextLabel
+local function note(text: string, height: number)
 	order += 1
-	return Ui.label({
-		Size = UDim2.new(1, 0, 0, height or 40),
-		Text = text,
-		TextColor3 = Ui.MUTED,
-		LayoutOrder = order,
-		Parent = list,
-	}, 17)
+	Ui.bold({ Size = UDim2.new(1, -4, 0, height), Text = text, LayoutOrder = order, Parent = list }, 18, 2)
 end
 
--- Icon, title, small text and a button on the right.
-local function entry(icon: string, title: string, blurb: string, buttonText: string, color: Color3, onClick: () -> ()): (Frame, TextButton)
-	local card = row(70)
-	Ui.label({ Size = UDim2.fromOffset(52, 70), Position = UDim2.fromOffset(6, 0), Text = icon, Parent = card }, 32)
-	Ui.label({
-		Size = UDim2.new(1, -176, 0, 24), Position = UDim2.fromOffset(62, 9), Text = title,
-		TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Parent = card,
-	}, 19)
-	Ui.label({
-		Size = UDim2.new(1, -176, 0, 32), Position = UDim2.fromOffset(62, 33), Text = blurb, TextColor3 = Ui.MUTED,
-		TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Parent = card,
-	}, 14)
-	local button = Ui.button({
-		Size = UDim2.fromOffset(100, 46), Position = UDim2.new(1, -110, 0.5, -23),
-		BackgroundColor3 = color, Text = buttonText, Parent = card,
-	}, 12, onClick)
-	return card, button
+local LEFT = Enum.TextXAlignment.Left
+
+local function dark(props: { [string]: any }, size: number): TextLabel
+	props.TextColor3 = Ui.BROWN
+	return Ui.label(props, size)
 end
 
--- Contents ---------------------------------------------------------------------------
+-- Tasks and goals -------------------------------------------------------------------
 
-function builders.perks()
-	local state = ClientState.state :: any
-	titleLabel.Text = `Star Perks   ⭐ {state.stars}`
-	note("Kept for ever. Earn stars when a run ends: the further you got, the more you get.")
-	for _, perk in Rules.Perks do
-		local level = state.perks[perk.id]
-		local price = Rules.perkPrice(perk, level)
-		local full = level >= perk.max
-		local blurb = if full then perk.describe(level) else `Next: {perk.describe(level + 1)}`
-		entry(
-			perk.icon, `{perk.name}  Lv {level}`, blurb,
-			if full then "MAX" else `⭐ {price}`,
-			if full or state.stars < price then Ui.GREY else Ui.TEAL,
-			function()
-				ActionRemote:FireServer("perk", perk.id)
-			end
-		)
-	end
-	note(`End this run now for ⭐ {state.starsNow}? You start again from wave {Rules.startWave(state.perks.head)} with no coins or upgrades.`, 58)
-	order += 1
-	local sure = false
-	local button: TextButton
-	button = Ui.button({
-		Size = UDim2.new(1, 0, 0, 44), BackgroundColor3 = Ui.CORAL, Text = "End run", LayoutOrder = order, Parent = list,
-	}, 12, function()
-		if sure then
-			ActionRemote:FireServer("endRun")
-			Windows.close()
-		else
-			sure = true
-			button.Text = "Tap again to end your run"
-		end
-	end)
-end
-
-function builders.skins()
-	local state = ClientState.state :: any
-	titleLabel.Text = "Ball Skins"
-	note(`Skins drop from chests. Each one you own gives +{math.round(Rules.SKIN_COINS * 100)}% coins.`)
-	local total = 0
-	for _, skin in Skins.List do
-		total += skin.weight
-	end
-	for _, skin in Skins.List do
-		local owned = state.skins[skin.id] == true
-		local wearing = state.skin == skin.id
-		local odds = if skin.weight > 0 then `{skin.rarity}, {string.format("%.1f", skin.weight / total * 100)}% of skin drops` else "You start with this one"
-		local card = entry(
-			"", skin.name, odds,
-			if wearing then "On" elseif owned then "Wear" else "Locked",
-			if wearing then Ui.TEAL elseif owned then Ui.CORAL else Ui.GREY,
-			function()
-				if owned then
-					ActionRemote:FireServer("skin", skin.id)
+local function progressRow(icon: string, badgeText: string, text: string, now: number, goal: number, done: boolean, onCollect: () -> ())
+	local frame = row(84, if done then Ui.SAND else nil)
+	Ui.icon(icon, UDim2.fromOffset(8, 8), UDim2.fromOffset(60, 60), frame)
+	Ui.bold({ Size = UDim2.fromOffset(60, 24), Position = UDim2.fromOffset(8, 54), Text = badgeText, ZIndex = 3, TextWrapped = false, Parent = frame }, 19)
+	dark({ Size = UDim2.fromOffset(222, 34), Position = UDim2.fromOffset(78, 8), Text = text, TextXAlignment = LEFT, Parent = frame }, 19)
+	local bar = Ui.bar({ Size = UDim2.fromOffset(214, 24), Position = UDim2.fromOffset(78, 48), Parent = frame }, Ui.GREEN)
+	local full = now >= goal
+	bar.set(now / goal, if done then "Completed!" else `{Format.short(math.min(now, goal))}/{Format.short(goal)}`)
+	if done then
+		Ui.bold({ Size = UDim2.fromOffset(110, 60), Position = UDim2.fromOffset(302, 12), Text = "✓", TextColor3 = Ui.GREEN, Parent = frame }, 50, 3)
+	else
+		Ui.button({ Position = UDim2.fromOffset(304, 16), Size = UDim2.fromOffset(108, 52), Text = if full then "COLLECT" else "...", TextSize = 19, Parent = frame },
+			if full then Ui.GREEN else Ui.GREY, 14, function()
+				if full then
+					onCollect()
 				end
-			end
-		)
-		for i = 1, 3 do
-			Ui.frame({
-				Size = UDim2.fromOffset(22, 22), Position = UDim2.fromOffset(6 + (i - 1) * 14, 12 + (i % 2) * 20),
-				BackgroundColor3 = Skins.color(skin, i * 2 + 1), Parent = card,
-			}, 11)
-		end
+			end)
 	end
 end
 
-local function giftText(gift: { [string]: number }): string
-	local parts = {}
-	for _, item in Rules.Items do
-		if gift[item.id] then
-			table.insert(parts, `{gift[item.id]} {item.name}`)
-		end
-	end
-	return table.concat(parts, ", ")
-end
-
-function builders.daily()
+function builders.tasks()
 	local state = ClientState.state :: any
-	titleLabel.Text = "Daily Gift"
-	note("Come back daily. Miss a day and it starts over.", 26)
-	local days = #Rules.Daily
-	local claimed = state.dailyDay % days
-	if state.dailyDay > 0 and claimed == 0 and not state.dailyReady then
-		claimed = days
-	end
-	for day, gift in Rules.Daily do
-		local isNext = day == claimed + 1 and state.dailyReady
-		entry(
-			if day <= claimed then "✅" else "🎁", `Day {day}`, giftText(gift),
-			if isNext then "Claim" elseif day <= claimed then "Done" else "Later",
-			if isNext then Ui.CORAL else Ui.GREY,
-			function()
-				if isNext then
-					ActionRemote:FireServer("daily")
-				end
-			end
-		)
-	end
-end
-
-local function productEntry(product: Monetization.Product, icon: string, blurb: string)
-	local _, button = entry(icon, product.name, blurb, "", Ui.TEAL, function()
-		Purchases.buyProduct(product)
-	end)
-	Purchases.productPrice(product, function(text)
-		button.Text = text
-		if text == "Soon" then
-			button.BackgroundColor3 = Ui.GREY
+	if tab == 2 then
+		for _, goal in Rules.Goals do
+			local target = Rules.goalAt(goal, state.goals[goal.id])
+			progressRow(goal.item, "x1", string.format(goal.text, Format.short(target)), ClientState.reached(goal), target, false, function()
+				ActionRemote:FireServer("goal", goal.id)
+			end)
 		end
-	end)
-end
-
-local function passEntry(icon: string, title: string, blurb: string, id: number, owned: boolean)
-	local _, button = entry(icon, title, blurb, "Owned", if owned then Ui.GREY else Ui.TEAL, function()
-		if not owned then
-			Purchases.buyPass(id)
-		end
-	end)
-	if not owned then
-		Purchases.passPrice(id, function(text)
-			button.Text = text
-			if text == "Soon" then
-				button.BackgroundColor3 = Ui.GREY
-			end
+		return
+	end
+	-- The gift track
+	local points = 0
+	for _, entry in Rules.Tasks do
+		points += if state.dayDone[entry.id] then entry.points else 0
+	end
+	local most = Rules.Gifts[#Rules.Gifts].points
+	local track = row(118, Ui.GOLD)
+	Ui.bold({
+		Size = UDim2.new(1, 0, 0, 24), Position = UDim2.fromOffset(0, 6),
+		Text = `New tasks in {math.max(0, math.ceil((state.dayEnds - os.time()) / 3600))}h`, Parent = track,
+	}, 17, 2)
+	local bar = Ui.bar({ Size = UDim2.fromOffset(INSIDE - 70, 20), Position = UDim2.fromOffset(20, 62), Parent = track }, Ui.GREEN)
+	bar.set(points / most, "")
+	for i, gift in Rules.Gifts do
+		local x = 20 + (INSIDE - 70) * gift.points / most
+		local open = i <= state.dayGifts
+		Ui.icon(if open then "star" else "gift", UDim2.fromOffset(x - 32, 32), UDim2.fromOffset(64, 64), track)
+		Ui.bold({ Size = UDim2.fromOffset(64, 22), Position = UDim2.fromOffset(x - 32, 90), Text = if open then "Open" else tostring(gift.points), ZIndex = 3, Parent = track }, 18)
+	end
+	for _, entry in Rules.Tasks do
+		progressRow("star", tostring(entry.points), entry.text, state.dayCounts[entry.count], entry.goal, state.dayDone[entry.id], function()
+			ActionRemote:FireServer("task", entry.id)
 		end)
 	end
 end
 
-function builders.shop()
+-- League ---------------------------------------------------------------------------------
+
+function builders.league()
 	local state = ClientState.state :: any
-	titleLabel.Text = "Shop"
-	local focus = if shopFocus then Rules.ItemById[shopFocus] else nil
-	if focus then
-		titleLabel.Text = `Get {focus.name}s`
-	end
-	note("Power-ups also drop from chests as you play.", 26)
-	for _, product in Monetization.Products do
-		local onlyId, kinds = "", 0
-		for id in product.gives do
-			onlyId = id
-			kinds += 1
+	local rows = league or {}
+	if #rows == 0 then
+		note(if league then "Nobody is on the list yet. Finish a shot and be the first!" else "Loading...", 70)
+	else
+		local podium = row(230, Ui.PANEL)
+		for place, spot in { { 2, 145, 118 }, { 1, 14, 84 }, { 3, 276, 66 } } do
+			local rank, x, height = place, spot[2], spot[3]
+			local entry = rows[rank]
+			local color = if rank == 1 then Ui.GOLD elseif rank == 2 then Color3.fromRGB(110, 190, 255) else Ui.CORAL
+			local step = Ui.frame({ Size = UDim2.fromOffset(126, height), Position = UDim2.new(0, x, 1, -height - 8), BackgroundColor3 = color, Parent = podium }, 12)
+			Ui.outline(step, Ui.INK, 3)
+			Ui.bold({ Size = UDim2.fromScale(1, 1), Text = tostring(rank), Parent = step }, 44, 3)
+			Ui.bold({
+				Size = UDim2.fromOffset(130, 24), Position = UDim2.new(0, x - 2, 1, -height - 58), Text = if entry then entry.name else "-",
+				TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Parent = podium,
+			}, 17)
+			Ui.bold({
+				Size = UDim2.fromOffset(130, 24), Position = UDim2.new(0, x - 2, 1, -height - 36), Text = if entry then entry.score else "",
+				TextColor3 = Ui.GOLD, TextWrapped = false, Parent = podium,
+			}, 19)
 		end
-		if kinds > 1 then
-			productEntry(product, "🎒", "The best deal")
-		elseif not focus or focus.id == onlyId then
-			productEntry(product, Rules.ItemById[onlyId].icon, Rules.ItemById[onlyId].blurb)
+		for rank = 4, #rows do
+			local frame = row(50)
+			dark({ Size = UDim2.fromOffset(46, 50), Position = UDim2.fromOffset(6, 0), Text = tostring(rank), Parent = frame }, 24)
+			dark({
+				Size = UDim2.fromOffset(200, 50), Position = UDim2.fromOffset(58, 0), Text = rows[rank].name, TextXAlignment = LEFT,
+				TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Parent = frame,
+			}, 20)
+			dark({ Size = UDim2.fromOffset(140, 50), Position = UDim2.fromOffset(268, 0), Text = rows[rank].score, TextXAlignment = Enum.TextXAlignment.Right, TextWrapped = false, Parent = frame }, 21)
 		end
 	end
-	if not focus then
-		passEntry("💰", "Double Coins", "2x coins, for ever", Monetization.DOUBLE_COINS_PASS_ID, state.doubleCoins)
-		passEntry("⏩", "Hyper Speed", "Unlocks 3x speed", Monetization.HYPER_SPEED_PASS_ID, state.hyperSpeed)
+	local mine = row(58, Ui.GOLD)
+	Ui.bold({ Size = UDim2.new(1, -24, 1, 0), Position = UDim2.fromOffset(12, 0), Text = `Your best: {Format.long(state.best)}`, Parent = mine }, 22)
+end
+
+function Windows.setLeague(rows: any)
+	league = rows
+	if openName == "league" then
+		Windows.open("league")
 	end
 end
 
+-- Shop ----------------------------------------------------------------------------------------
+
+local function priceButton(parent: Instance, position: UDim2, size: UDim2, onClick: () -> ()): (string) -> ()
+	local button = Ui.button({ Position = position, Size = size, Text = "", TextSize = 22, Parent = parent }, Ui.GREEN, 14, onClick)
+	return function(text: string)
+		button.label.Text = text
+		button.paint(if text == "Soon" or text == "Owned" then Ui.GREY else Ui.GREEN)
+	end
+end
+
+-- A wide card with a coloured banner on top.
+local function deal(title: string, blurb: string, icon: string, color: Color3, onClick: () -> ()): (string) -> ()
+	local card = row(158)
+	local top = Ui.frame({ Size = UDim2.new(1, 0, 0, 40), BackgroundColor3 = color, Parent = card }, 14)
+	Ui.shade(top, Ui.WHITE, Color3.fromRGB(215, 205, 230))
+	Ui.bold({ Size = UDim2.fromScale(1, 1), Text = title, Parent = top }, 25)
+	Ui.icon(icon, UDim2.fromOffset(14, 46), UDim2.fromOffset(104, 104), card)
+	dark({ Size = UDim2.fromOffset(276, 48), Position = UDim2.fromOffset(130, 44), Text = blurb, Parent = card }, 18)
+	return priceButton(card, UDim2.fromOffset(178, 96), UDim2.fromOffset(180, 52), onClick)
+end
+
+local function productsFor(id: string): { Monetization.Product }
+	local found = {}
+	for _, product in Monetization.Products do
+		if product.gives[id] and not product.strongBalls and product.key ~= "pack" then
+			table.insert(found, product)
+		end
+	end
+	return found
+end
+
+local function itemCard(item: Rules.Item)
+	local card = row(150)
+	Ui.bold({ Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 5), Text = item.name, Parent = card }, 23)
+	Ui.icon(item.id, UDim2.fromOffset(10, 34), UDim2.fromOffset(88, 88), card)
+	dark({ Size = UDim2.fromOffset(100, 24), Position = UDim2.fromOffset(4, 120), Text = `You have {(ClientState.state :: any).items[item.id]}`, TextWrapped = false, Parent = card }, 15)
+	dark({ Size = UDim2.fromOffset(300, 42), Position = UDim2.fromOffset(110, 36), Text = item.blurb, Parent = card }, 17)
+	for i, product in productsFor(item.id) do
+		local x = 112 + (i - 1) * 152
+		Ui.bold({ Size = UDim2.fromOffset(44, 48), Position = UDim2.fromOffset(x, 84), Text = `x{product.gives[item.id]}`, TextWrapped = false, Parent = card }, 23)
+		Purchases.productPrice(product, priceButton(card, UDim2.fromOffset(x + 46, 84), UDim2.fromOffset(100, 50), function()
+			Purchases.buyProduct(product)
+		end))
+	end
+end
+
+local function skinRows()
+	local state = ClientState.state :: any
+	local total = 0
+	for _, skin in Skins.List do
+		total += skin.weight
+	end
+	note(`New planets come out of the star vault ({math.round(Rules.VAULT_SKIN * 100)}% of the time).`, 48)
+	for _, skin in Skins.List do
+		local owned = state.skins[skin.id] == true
+		local wearing = state.skin == skin.id
+		local frame = row(74, if owned then nil else Ui.SAND)
+		for i = 1, 3 do
+			local dot = Ui.frame({ Size = UDim2.fromOffset(38, 38), Position = UDim2.fromOffset(10 + (i - 1) * 26, 18), BackgroundColor3 = Skins.color(skin, i), ZIndex = i, Parent = frame }, 19)
+			Ui.outline(dot, Ui.WHITE, 2)
+			Ui.shade(dot, Ui.WHITE, Color3.fromRGB(190, 180, 200))
+		end
+		dark({ Size = UDim2.fromOffset(180, 30), Position = UDim2.fromOffset(112, 8), Text = skin.name, TextXAlignment = LEFT, TextWrapped = false, Parent = frame }, 22)
+		local odds = if skin.weight > 0 then `{skin.rarity}, {string.format("%.1f", skin.weight / total * 100)}%` else skin.rarity
+		dark({ Size = UDim2.fromOffset(180, 24), Position = UDim2.fromOffset(112, 38), Text = odds, TextXAlignment = LEFT, TextWrapped = false, Parent = frame }, 16)
+		Ui.button({ Position = UDim2.fromOffset(302, 11), Size = UDim2.fromOffset(108, 50), Text = if wearing then "ON" elseif owned then "USE" else "LOCKED", TextSize = 18, Parent = frame },
+			if wearing then Ui.GREEN elseif owned then Ui.VIOLET else Ui.GREY, 14, function()
+				if owned then
+					ActionRemote:FireServer("skin", skin.id)
+				end
+			end)
+	end
+end
+
+function builders.shop()
+	if tab == 2 then
+		skinRows()
+		return
+	end
+	local state = ClientState.state :: any
+	if shopFocus then
+		itemCard(Rules.ItemById[shopFocus])
+	end
+	for _, product in Monetization.Products do
+		if product.strongBalls then
+			local set = deal(product.name, `A ball as strong as your biggest one: {Format.ball(state.top)} at your best`, "ball", Ui.VIOLET, function()
+				Purchases.buyProduct(product)
+			end)
+			Purchases.productPrice(product, set)
+		elseif product.key == "pack" then
+			local set = deal(product.name, "5 of every power-up. The best deal!", "chest", Ui.CORAL, function()
+				Purchases.buyProduct(product)
+			end)
+			Purchases.productPrice(product, set)
+		end
+	end
+	local setVip = deal("VIP", "Double task gifts for ever and a golden launcher", "vip", Ui.GOLD, function()
+		if not state.vip then
+			Purchases.buyPass(Monetization.VIP_PASS_ID)
+		end
+	end)
+	if state.vip then
+		setVip("Owned")
+	else
+		Purchases.passPrice(Monetization.VIP_PASS_ID, setVip)
+	end
+	for _, item in Rules.Items do
+		if item.id ~= shopFocus then
+			itemCard(item)
+		end
+	end
+	note("Every power-up also comes out of chests while you play.", 44)
+end
+
+-- Settings ----------------------------------------------------------------------------------------
+
+local musicOn = true
+
+local function wideButton(text: string, color: Color3, onClick: (Ui.Button) -> ())
+	order += 1
+	local button: Ui.Button
+	button = Ui.button({ Size = UDim2.new(1, -4, 0, 62), Text = text, TextSize = 24, LayoutOrder = order, Parent = list }, color, 18, function()
+		onClick(button)
+	end)
+end
+
+local function endRunButton(text: string)
+	local sure = false
+	wideButton(text, Ui.CORAL, function(button)
+		if sure then
+			ActionRemote:FireServer("endRun")
+		else
+			sure = true
+			button.label.Text = "Tap again to end this run"
+		end
+	end)
+end
+
+function builders.settings()
+	wideButton(`Sounds: {if Sounds.effects then "ON" else "OFF"}`, if Sounds.effects then Ui.MINT else Ui.GREY, function()
+		Sounds.effects = not Sounds.effects
+		Windows.open("settings")
+	end)
+	wideButton(`Music: {if musicOn then "ON" else "OFF"}`, if musicOn then Ui.MINT else Ui.GREY, function()
+		musicOn = not musicOn
+		Sounds.setMusic(musicOn)
+		Windows.open("settings")
+	end)
+	wideButton("Walk around and watch others", Ui.VIOLET, function()
+		if Windows.onWalk then
+			Windows.onWalk()
+		end
+	end)
+	endRunButton("Start a new run")
+	local help = row(196)
+	dark({
+		Size = UDim2.new(1, -28, 1, -12), Position = UDim2.fromOffset(14, 6),
+		Text = "Drag to aim, let go to fire. Two equal balls next to each other in the tube merge into one twice as big. Every shot the blocks climb. Sparkling blocks hide chests and star shards. Don't let the blocks reach the top!",
+		Parent = help,
+	}, 19)
+end
+
+-- Saving a run, and the end of one -------------------------------------------------------------------
+
 function builders.rescue()
 	local state = ClientState.state :: any
-	titleLabel.Text = "Rocks crossed the line!"
-	note("Use a power-up to keep your run going. Take your time, nothing moves until you choose.", 44)
+	note("Your blocks reached the top. Use a power-up to keep going! Take your time, nothing moves.", 66)
 	for _, item in Rules.Items do
 		if item.rescue then
-			local count = state.items[item.id]
-			entry(
-				item.icon, `{item.name}  x{count}`, item.blurb,
-				if count > 0 then "Use" else "Get more",
-				if count > 0 then Ui.CORAL else Ui.TEAL,
-				function()
-					if count > 0 then
+			local amount = state.items[item.id]
+			local frame = row(124)
+			Ui.icon(item.id, UDim2.fromOffset(12, 10), UDim2.fromOffset(100, 100), frame)
+			Ui.bold({ Size = UDim2.fromOffset(170, 30), Position = UDim2.fromOffset(122, 14), Text = item.name, TextXAlignment = LEFT, TextWrapped = false, Parent = frame }, 24)
+			dark({ Size = UDim2.fromOffset(170, 60), Position = UDim2.fromOffset(122, 48), Text = item.blurb, TextXAlignment = LEFT, TextYAlignment = Enum.TextYAlignment.Top, Parent = frame }, 17)
+			Ui.button({ Position = UDim2.fromOffset(302, 32), Size = UDim2.fromOffset(110, 62), Text = if amount > 0 then `USE ({amount})` else "GET", TextSize = 22, Parent = frame },
+				if amount > 0 then Ui.GREEN else Ui.VIOLET, 16, function()
+					if amount > 0 then
 						if Windows.onUse then
 							Windows.onUse(item.id)
 						end
 					else
 						Windows.openShop(item.id)
 					end
-				end
-			)
+				end)
 		end
 	end
-	note(`Or end the run and take ⭐ {state.starsNow} stars for permanent perks.`, 44)
-	order += 1
-	local sure = false
-	local button: TextButton
-	button = Ui.button({
-		Size = UDim2.new(1, 0, 0, 48), BackgroundColor3 = Ui.GREY, Text = `End run  +⭐ {state.starsNow}`, LayoutOrder = order, Parent = list,
-	}, 12, function()
-		if sure then
-			ActionRemote:FireServer("endRun")
-			Windows.close()
-		else
-			sure = true
-			button.Text = "Tap again to end your run"
+	endRunButton("End this run")
+end
+
+function builders.result()
+	local card = row(250, Ui.PANEL)
+	Ui.bold({ Size = UDim2.new(1, 0, 0, 34), Position = UDim2.fromOffset(0, 16), Text = "Score", Parent = card }, 24)
+	Ui.bold({ Size = UDim2.new(1, 0, 0, 62), Position = UDim2.fromOffset(0, 48), Text = Format.long(result.score), TextColor3 = Ui.GOLD, TextWrapped = false, Parent = card }, 58, 4)
+	Ui.bold({
+		Size = UDim2.new(1, 0, 0, 34), Position = UDim2.fromOffset(0, 118),
+		Text = if result.score >= result.best then "NEW BEST!" else `Best: {Format.long(result.best)}`, Parent = card,
+	}, 26)
+	Ui.bold({ Size = UDim2.new(1, 0, 0, 34), Position = UDim2.fromOffset(0, 164), Text = `Row {result.row}`, Parent = card }, 24)
+	Ui.bold({ Size = UDim2.new(1, 0, 0, 34), Position = UDim2.fromOffset(0, 200), Text = `Biggest ball {Format.ball(result.top)}`, Parent = card }, 24)
+	wideButton("PLAY", Ui.GREEN, function()
+		Windows.close()
+	end)
+end
+
+function Windows.showResult(data: any)
+	result = data
+	Windows.open("result")
+end
+
+-- The reward dial -----------------------------------------------------------------------------------------
+
+local dialSpots: { UDim2 } = {}
+local dialNeedle: Frame? = nil
+local dialSpin: Tween? = nil
+local claimButton: Ui.Button? = nil
+
+local function ballChip(level: number, position: UDim2, size: number, parent: Instance): Frame
+	local skin = Skins.ById[(ClientState.state :: any).skin] or Skins.List[1]
+	local chip = Ui.frame({
+		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(size, size), Position = position,
+		BackgroundColor3 = Skins.color(skin, level), ZIndex = 3, Parent = parent,
+	}, size / 2)
+	Ui.shade(chip, Ui.WHITE, Color3.fromRGB(196, 180, 210))
+	Ui.outline(chip, Ui.WHITE, math.max(2, size / 28))
+	Ui.frame({
+		Size = UDim2.fromScale(0.28, 0.18), Position = UDim2.fromScale(0.2, 0.13), BackgroundColor3 = Ui.WHITE, BackgroundTransparency = 0.35, Parent = chip,
+	}, size / 8)
+	Ui.bold({ Size = UDim2.fromScale(1, 1), Text = Format.ball(level), TextWrapped = false, ZIndex = 4, Parent = chip }, size * 0.4, math.max(2, size / 34))
+	return chip
+end
+
+function builders.prize()
+	Ui.clear(stage)
+	-- Light beams behind the ball
+	for i = 0, 5 do
+		Ui.frame({
+			AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(560, 46), Position = UDim2.fromOffset(250, 190), Rotation = i * 30,
+			BackgroundColor3 = Ui.GOLD, BackgroundTransparency = 0.82, Parent = stage,
+		}, 23)
+	end
+	Ui.bold({ Size = UDim2.new(1, 0, 0, 50), Position = UDim2.fromOffset(0, 10), Text = "New biggest ball!", TextColor3 = Ui.GOLD, ZIndex = 3, Parent = stage }, 42, 4)
+	Ui.pop(ballChip(prizeLevel, UDim2.fromOffset(250, 190), 200, stage), 0.3)
+
+	local box = Ui.frame({ Size = UDim2.fromOffset(440, 246), Position = UDim2.fromOffset(30, 326), BackgroundColor3 = Ui.INK, BackgroundTransparency = 0.25, Parent = stage }, 24)
+	Ui.outline(box, Ui.WHITE, 3)
+	Ui.bold({ Size = UDim2.new(1, 0, 0, 36), Position = UDim2.fromOffset(0, 10), Text = "Your reward:", Parent = box }, 28)
+	local colors = { Ui.CORAL, Ui.GOLD, Ui.GREEN, Ui.GOLD, Ui.CORAL }
+	table.clear(dialSpots)
+	for i, step in Rules.PRIZE_STEPS do
+		-- Five fields in an arc
+		local off = i - 3
+		local x, y = 220 + off * 80, 104 + off * off * 7
+		local field = Ui.frame({
+			AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(84, 72), Position = UDim2.fromOffset(x, y), Rotation = off * 9,
+			BackgroundColor3 = colors[i], Parent = box,
+		}, 14)
+		Ui.outline(field, Ui.WHITE, 3)
+		Ui.bold({ Size = UDim2.fromOffset(84, 18), AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.fromOffset(x, y + 38), Text = `{Rules.PRIZE_ODDS[i]}%`, ZIndex = 5, Parent = box }, 14, 1.5)
+		ballChip(math.max(1, prizeLevel + step), UDim2.fromOffset(x, y), 54, box)
+		dialSpots[i] = UDim2.fromOffset(x, 214)
+	end
+	local needle = Ui.frame({
+		AnchorPoint = Vector2.new(0.5, 0.5), Size = UDim2.fromOffset(34, 34), Position = dialSpots[1], Rotation = 45, BackgroundColor3 = Ui.WHITE, ZIndex = 5, Parent = box,
+	}, 8)
+	Ui.outline(needle, Ui.CORAL, 4)
+	dialNeedle = needle
+	local spin = TweenService:Create(needle, TweenInfo.new(0.55, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut, -1, true), { Position = dialSpots[5] })
+	spin:Play()
+	dialSpin = spin
+	local claimed = false
+	claimButton = Ui.button({ Position = UDim2.fromOffset(125, 590), Size = UDim2.fromOffset(250, 78), Text = "Claim", TextSize = 36, Parent = stage }, Ui.VIOLET, 22, function()
+		if not claimed then
+			claimed = true
+			ActionRemote:FireServer("prize")
 		end
 	end)
 end
 
--- Opening and closing ---------------------------------------------------------------------
-
-local function rebuild()
-	if openName and ClientState.state then
-		order = 0
-		clear()
-		builders[openName]()
+-- The server picked a reward: the needle stops there.
+function Windows.spinTo(pick: number, level: number)
+	if openName ~= "prize" or not dialNeedle then
+		return
 	end
+	if dialSpin then
+		dialSpin:Cancel()
+	end
+	local needle, button = dialNeedle :: Frame, claimButton :: Ui.Button
+	TweenService:Create(needle, TweenInfo.new(0.45, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = dialSpots[pick] }):Play()
+	button.label.Text = `+{Format.ball(level)}`
+	button.paint(Ui.GREEN)
+	Sounds.play("Item")
+	local shown = needle
+	task.delay(1.3, function()
+		if openName == "prize" and dialNeedle == shown then
+			Windows.close()
+		end
+	end)
 end
 
-Windows.isRescue = false -- the run is over until it is saved or ended
+-- Opening and closing ---------------------------------------------------------------------------------
+
+local function rebuild()
+	if not openName or not ClientState.state then
+		return
+	end
+	order = 0
+	Ui.clear(list)
+	local tabs = TABS[openName]
+	if tabs then
+		banner.root.Visible = #tabs == 1
+		banner.label.Text = tabs[1]
+		for i, button in tabButtons do
+			button.root.Visible = #tabs == 2
+			button.label.Text = tabs[i] or ""
+			button.paint(if i == tab then Ui.GOLD else Ui.GREY)
+		end
+	end
+	builders[openName]()
+end
 
 function Windows.open(name: string)
 	if not ClientState.state then
 		return
 	end
+	if name == "league" and openName ~= name then
+		ActionRemote:FireServer("league")
+	end
 	local fresh = openName ~= name
+	if fresh then
+		tab = 1
+	end
 	openName = name
 	shade.Visible = true
-	closeButton.Visible = name ~= "rescue"
+	holder.Visible = name ~= "prize"
+	holder.Size = UDim2.fromOffset(WIDTH, HEIGHTS[name] or HEIGHT)
+	stage.Visible = name == "prize"
+	closeButton.root.Visible = name ~= "rescue"
 	rebuild()
 	if fresh then
 		list.CanvasPosition = Vector2.zero
+		Ui.pop(list, 0.94)
 	end
 end
 
@@ -323,8 +546,18 @@ function Windows.setRescue(on: boolean)
 	Windows.isRescue = on
 	if on then
 		Windows.open("rescue")
-	else
+	elseif openName == "rescue" or openName == "shop" then
 		Windows.close()
+	end
+end
+
+-- A new biggest ball: show the dial (0 = nothing waiting).
+function Windows.setPrize(level: number)
+	if level > 0 and (openName ~= "prize" or level ~= prizeLevel) and not Windows.isRescue then
+		prizeLevel = level
+		Sounds.play("Clear")
+		openName = nil
+		Windows.open("prize")
 	end
 end
 
@@ -333,60 +566,51 @@ function Windows.isOpen(): boolean
 end
 
 function Windows.layout(scale: number, area: Vector2)
-	scaler.Scale = math.min(scale, area.X / (WIDTH + 24), area.Y / (HEIGHT + 24))
+	scaler.Scale = math.min(scale, area.X / (WIDTH + 24), area.Y / (HEIGHT + 60))
+	stageScale.Scale = scaler.Scale
 end
 
-function Windows.start(parent: ScreenGui)
-	gui = parent
+function Windows.start(gui: ScreenGui)
 	shade = Ui.frame({
 		Size = UDim2.new(1, 0, 1, 200), Position = UDim2.fromOffset(0, -100),
-		BackgroundColor3 = Color3.fromRGB(18, 10, 50), BackgroundTransparency = 0.45,
+		BackgroundColor3 = Color3.fromRGB(26, 10, 60), BackgroundTransparency = 0.35,
 		Visible = false, ZIndex = 10, Active = true, Parent = gui,
 	})
+	stage = Ui.frame({
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(500, 700),
+		BackgroundTransparency = 1, Visible = false, Parent = shade,
+	})
+	stageScale = Ui.make("UIScale", { Parent = stage })
 	holder = Ui.frame({
-		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5),
+		AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0.5, 0, 0.5, 14),
 		Size = UDim2.fromOffset(WIDTH, HEIGHT), BackgroundColor3 = Ui.PANEL, Parent = shade,
-	}, 22)
-	Ui.make("UIStroke", { Color = Ui.GOLD, Thickness = 3, Parent = holder })
-	scaler = Ui.make("UIScale", { Parent = holder })
-	titleLabel = Ui.label({
-		Size = UDim2.new(1, -80, 0, 50), Position = UDim2.fromOffset(20, 6), Text = "",
-		TextXAlignment = Enum.TextXAlignment.Left, Parent = holder,
 	}, 26)
+	Ui.shade(holder, Ui.WHITE, Color3.fromRGB(190, 176, 230))
+	Ui.outline(holder, Ui.WHITE, 5)
+	scaler = Ui.make("UIScale", { Parent = holder })
+	banner = Ui.button({ Position = UDim2.fromOffset(70, -26), Size = UDim2.fromOffset(WIDTH - 140, 66), TextSize = 32, Parent = holder }, Ui.CORAL, 20, function() end)
+	for i = 1, 2 do
+		tabButtons[i] = Ui.button({ Position = UDim2.fromOffset(16 + (i - 1) * 188, -24), Size = UDim2.fromOffset(180, 60), TextSize = 25, Parent = holder }, Ui.GREY, 18, function()
+			tab = i
+			list.CanvasPosition = Vector2.zero
+			rebuild()
+		end)
+	end
 	closeButton = Ui.button({
-		Size = UDim2.fromOffset(42, 42), Position = UDim2.new(1, -52, 0, 10), BackgroundColor3 = Ui.CORAL, Text = "X", Parent = holder,
-	}, 12, Windows.close)
+		Size = UDim2.fromOffset(54, 56), Position = UDim2.new(1, -46, 0, -22), Text = "X", TextSize = 28, ZIndex = 4, Parent = holder,
+	}, Color3.fromRGB(255, 62, 82), 16, Windows.close)
 	list = Ui.make("ScrollingFrame", {
-		Size = UDim2.new(1, -28, 1, -72), Position = UDim2.fromOffset(14, 60),
-		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 5,
+		Size = UDim2.new(1, -28, 1, -66), Position = UDim2.fromOffset(14, 52),
+		BackgroundTransparency = 1, BorderSizePixel = 0, ScrollBarThickness = 6,
 		CanvasSize = UDim2.new(), AutomaticCanvasSize = Enum.AutomaticSize.Y,
 		ScrollingDirection = Enum.ScrollingDirection.Y, Parent = holder,
 	})
-	Ui.make("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
-	Ui.make("UIPadding", { PaddingRight = UDim.new(0, 8), PaddingBottom = UDim.new(0, 6), Parent = list })
+	Ui.make("UIListLayout", { Padding = UDim.new(0, 12), SortOrder = Enum.SortOrder.LayoutOrder, Parent = list })
+	Ui.make("UIPadding", { PaddingLeft = UDim.new(0, 4), PaddingRight = UDim.new(0, 8), PaddingTop = UDim.new(0, 5), PaddingBottom = UDim.new(0, 8), Parent = list })
 
-	-- Refresh what's open when something we bought or earned comes in. Coins
-	-- tick all the time and aren't shown here, so only react to real changes.
-	local last = ""
+	-- Refresh what's open when something we bought or collected comes in.
 	ClientState.Changed:Connect(function()
-		local state = ClientState.state :: any
-		if not openName or not state then
-			return
-		end
-		local owned = 0
-		for _ in state.skins do
-			owned += 1
-		end
-		local parts = { openName, state.stars, state.starsNow, state.dailyDay, owned, state.skin, tostring(state.doubleCoins), tostring(state.hyperSpeed) }
-		for _, perk in Rules.Perks do
-			table.insert(parts, state.perks[perk.id])
-		end
-		for _, item in Rules.Items do
-			table.insert(parts, state.items[item.id])
-		end
-		local now = table.concat(parts :: { any }, "|")
-		if now ~= last then
-			last = now
+		if openName and openName ~= "prize" and openName ~= "result" and openName ~= "settings" then
 			rebuild()
 		end
 	end)

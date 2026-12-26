@@ -1,10 +1,12 @@
 --!strict
 --[[
-	Layout: where the boards stand. They form a circle around the plaza and face
-	the middle; after the first 12, more circles form further out.
+	Layout: where the boards stand and where their pieces are. The boards form a
+	circle around the plaza and face the middle; after the first 12, more
+	circles form further out.
 
 	A board's CFrame is its bottom-left corner turned so that, looking at the
 	board from the front, X goes right, Y goes up and Z comes towards you.
+	Positions called "units" are the Sim's board units; the rest are studs.
 ]]
 
 local Sim = require("./Sim")
@@ -15,15 +17,40 @@ Layout.SCALE = 2 -- studs per board unit
 Layout.RING_SIZE = 12
 Layout.RING_RADIUS = 115
 Layout.RING_GAP = 110
-Layout.BASE_HEIGHT = 9 -- the board's drain above the floor
+Layout.BASE_HEIGHT = 6 -- the bottom of the board above the floor
 Layout.FLOOR_Y = 0
+Layout.FIELD_Z = -5.4 -- how deep the tray is, in studs
+
+-- The ball tube: up the left side, round the corner, along the top to the
+-- launcher (units).
+Layout.TUBE_X = -1.6
+Layout.TUBE_Y = Sim.LAUNCH_Y
+Layout.TUBE_TURN = 1.5
+Layout.BALL_GAP = 1.06 -- between balls waiting in the tube
+
+-- Everything that must fit on screen (units).
+Layout.LEFT, Layout.RIGHT = -2.5, 11.9
+Layout.BOTTOM, Layout.TOP = -1.2, Sim.HEIGHT + 4.2
 
 local S = Layout.SCALE
 Layout.BOARD_WIDTH = Sim.WIDTH * S
 Layout.BOARD_HEIGHT = Sim.HEIGHT * S
-Layout.TUBE = 1.6 * S -- space for the tube on each side
-Layout.RACK = 5.5 -- space for the ball rack on top
-Layout.GUTTER = 3.5 -- space for the channel under the drain
+
+local FLAT = Sim.LAUNCH_X - (Layout.TUBE_X + Layout.TUBE_TURN)
+local BEND = Layout.TUBE_TURN * math.pi / 2
+Layout.TUBE_LENGTH = FLAT + BEND + (Layout.TUBE_Y - Layout.TUBE_TURN) - Sim.RADIUS
+
+-- A place in the tube, this far back from the launcher (units).
+function Layout.tubePoint(along: number): (number, number)
+	if along <= FLAT then
+		return Sim.LAUNCH_X - along, Layout.TUBE_Y
+	elseif along <= FLAT + BEND then
+		local angle = (along - FLAT) / Layout.TUBE_TURN
+		return Layout.TUBE_X + Layout.TUBE_TURN * (1 - math.sin(angle)),
+			Layout.TUBE_Y - Layout.TUBE_TURN * (1 - math.cos(angle))
+	end
+	return Layout.TUBE_X, Layout.TUBE_Y - Layout.TUBE_TURN - (along - FLAT - BEND)
+end
 
 function Layout.slotCFrame(slot: number): CFrame
 	local index = slot - 1
@@ -39,11 +66,6 @@ function Layout.slotCFrame(slot: number): CFrame
 	local position = Vector3.new(math.sin(angle) * radius, Layout.FLOOR_Y + Layout.BASE_HEIGHT, math.cos(angle) * radius)
 	local middle = CFrame.lookAt(position, position + Vector3.new(position.X, 0, position.Z))
 	return middle * CFrame.new(-Layout.BOARD_WIDTH / 2, 0, 0)
-end
-
--- Board coordinates to a place in the world. z is studs towards the viewer.
-function Layout.toWorld(board: CFrame, x: number, y: number, z: number): Vector3
-	return board * Vector3.new(x * S, y * S, z)
 end
 
 -- Where the player stands, facing their board.

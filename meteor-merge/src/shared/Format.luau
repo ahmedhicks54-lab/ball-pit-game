@@ -34,6 +34,24 @@ function Format.short(n: number, whole: boolean?): string
 	return string.format("%.1f%s", math.floor(lead * 10) / 10, name)
 end
 
+-- Scores: every digit with commas while they fit, then the short name.
+function Format.long(n: number): string
+	if n >= 1e7 then
+		return Format.short(n)
+	end
+	local text = string.format("%d", math.floor(n))
+	repeat
+		local changed
+		text, changed = string.gsub(text, "^(%d+)(%d%d%d)", "%1,%2")
+	until changed == 0
+	return text
+end
+
+-- Block health: exact up to 9999.
+function Format.health(n: number): string
+	return if n < 10000 then tostring(math.floor(n)) else Format.short(n, true)
+end
+
 function Format.ball(level: number): string
 	return Format.short(2 ^ level, true)
 end

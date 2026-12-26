@@ -2,36 +2,49 @@
 -- ClientState: what the server last told us about our own player.
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Types = require(ReplicatedStorage.Shared.Types)
+local Shared = ReplicatedStorage.Shared
+local Rules = require(Shared.Rules)
+local Types = require(Shared.Types)
 
 local ClientState = {}
 
 ClientState.state = nil :: Types.PlayerState?
--- Coins we already earned but whose rocks haven't broken on screen yet.
-ClientState.held = 0
 
 local changed = Instance.new("BindableEvent")
 ClientState.Changed = changed.Event
 
-function ClientState.apply(state: Types.PlayerState, held: number?)
+function ClientState.apply(state: Types.PlayerState)
 	ClientState.state = state
-	if held then
-		ClientState.held = held
-	end
 	changed:Fire()
 end
 
-function ClientState.release(share: number)
-	if ClientState.held > 0 then
-		ClientState.held = if share >= 1 then 0 else ClientState.held * (1 - share)
-		changed:Fire()
-	end
+-- How far an achievement is.
+function ClientState.reached(goal: Rules.Goal): number
+	local state = ClientState.state :: Types.PlayerState
+	return if goal.id == "score" then state.best
+		elseif goal.id == "top" then 2 ^ state.top
+		elseif goal.id == "row" then state.bestRow
+		else state.counts[goal.id]
 end
 
--- The coins to show and to compare prices with.
-function ClientState.coins(): number
+-- How many daily tasks and achievements are waiting to be collected.
+function ClientState.waiting(): number
 	local state = ClientState.state
-	return if state then math.max(0, state.coins - ClientState.held) else 0
+	if not state then
+		return 0
+	end
+	local count = 0
+	for _, entry in Rules.Tasks do
+		if not state.dayDone[entry.id] and state.dayCounts[entry.count] >= entry.goal then
+			count += 1
+		end
+	end
+	for _, goal in Rules.Goals do
+		if ClientState.reached(goal) >= Rules.goalAt(goal, state.goals[goal.id]) then
+			count += 1
+		end
+	end
+	return count
 end
 
 return ClientState

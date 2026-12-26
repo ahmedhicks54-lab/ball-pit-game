@@ -1,61 +1,59 @@
-# Meteor Merge (working title)
+# Meteor Merge (working title), version 2
 
-An endless drop, bounce and merge game for Roblox. Aim, let go, and your
-numbered balls bounce through the rocks. They ride the tubes back up to the
-launcher, and equal neighbours merge in line. Rocks climb one row per shot. The
-run lasts until rocks cross the line and you don't save it.
+An endless drop, bounce and merge game for Roblox. Aim, let go, and a few
+numbered balls bounce through tough numbered blocks. They roll home through the
+tube, and equal neighbours merge into one twice as big. Blocks climb after every
+shot. The run lasts until they reach the top and you don't save it.
 
 ## Open and test it
 
-1. Download `MeteorMerge-v1.rbxlx` and open it with Roblox Studio (double-click,
-   or File > Open from File).
+1. Open `MeteorMerge-v2.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
 2. Press **Play** (F5). Drag on the board to aim, let go to fire.
-3. To see the phone layout: **Test > Device**, pick a phone, turn it upright.
-4. For two players: **Test > Clients and Servers**, 2 players, Start. Tap
-   **Explore** to walk around and watch the other board.
+3. For the phone layout: **Test > Device**, pick a phone, turn it upright.
+4. For two players: **Test > Clients and Servers**, 2 players, Start. Then
+   Settings > **Walk around and watch others**.
 
-Things to try: tap a power-up with none left (shop, free in Studio), let the rocks cross
-the line (the "save your run" screen), and wait about 100 seconds for the Mega Meteor.
+In Studio the power-ups in the shop are free, so you can try them all.
 
 **Saving in Studio** needs the game published and Game Settings > Security >
-"Enable Studio Access to API Services" on. Without it the game runs but
-starts fresh each time.
+"Enable Studio Access to API Services" on. Without it the game runs but starts
+fresh each time.
 
 ## Before you launch
 
 1. Publish it as a **new** experience (File > Publish to Roblox As), and set the
-   server size to **12** (there are 12 boards around the plaza; more get built
-   further out if needed).
-2. Create the 2 passes and 9 developer products listed in
-   `src/shared/Monetization.luau` and paste their IDs there. Until then they show "Soon".
+   server size to **12** (there are 12 boards around the plaza).
+2. Create the VIP pass and the 10 developer products listed in
+   `src/shared/Monetization.luau`, and paste their IDs there. Until then they show "Soon".
 3. Turn on phone, tablet and PC under Game Settings.
 
 ## How a run works
 
-- **Rocks**: box, round, diamond and triangle, plus special ones:
-  bomb (hurts its neighbours), chest (pours out balls and coins, sometimes a power-up),
-  bubble (a free ball), missile (all one colour; flies off after 2 shots, pays 8x and
-  clears its column if you break it first).
-- **Clear the board**: a ring of 12 tough stars appears for 3 shots. Each pays 6x
-  and drops a ball. Nothing rises while they're out.
-- **Chests**: break 22 rocks and the next row brings one.
-- **Nova ball**: fill the meter with merges and breaks; the next first ball
-  ploughs straight through for 10x damage.
-- **Run upgrades** cost coins and last for the run. **Star perks** cost stars, which
-  you get when a run ends, and last for ever.
-- **Power-ups**: Star Bomb (3 highest rows), Gravity Press (each column becomes one
-  rock at the bottom), Fusion (merge and double your balls), Gold Vein (a row of 5x rocks
-  slides in under yours). The first two can save a run.
-- **Together**: everyone's board is visible, friends in the server give +10% coins
-  each, and all shots hit the shared Mega Meteor.
+- You start with three balls: 2, 4 and 8. There are no stats or upgrades to buy.
+  Your balls get stronger only by merging.
+- **Damage is your score.** A ball takes its number off a block with every hit.
+- **Blocks** come in many shapes. Some hide a ball chest, a star shard or a power-up.
+  Every 8 rows or so a big one comes: a giant star that slides, a capsule that shrinks,
+  a boulder, or a wall of slabs.
+- **Missile block**: all one colour. It flies off after 2 shots, so break it first.
+- **Deep Blocks**: now and then the blocks turn into long 3D stacks for a few rows.
+- **Clear the board**: a ring of tough stars appears for 3 shots and pays extra.
+- **Star shards**: 5 of them open the vault, with balls, a power-up and sometimes a ball skin.
+- **New biggest ball**: stop the dial to win an extra ball.
+- **Row markers**: every 10 rows one rides up with a power-up chest.
+- **Power-ups** (one of each to start): Nova Bomb (3 highest rows), Block Lift (more blocks
+  slide in under yours), Star Press (squashes the rows to half the height), Orbit Sort (lines
+  up equal balls so they merge). The Bomb and the Press can save a run that is about to end.
+- **Daily tasks, goals and a league** give more power-ups and something to come back for.
 
 ## Changing the balance
 
 Every number is in `src/shared/Rules.luau`. Then run the bot with the
-[Luau CLI](https://github.com/luau-lang/luau/releases) to see how long runs last:
+[Luau CLI](https://github.com/luau-lang/luau/releases) to see how long runs last
+(`casual`, `careful` or `noitems`, then a seed and the number of runs):
 
 ```
-luau -O2 --codegen tools/Pacing.luau
+luau -O2 --codegen tools/Pacing.luau -a casual 1 7
 ```
 
 ## Building the place file
@@ -67,17 +65,19 @@ rojo build default.project.json -o MeteorMerge.rbxlx
 ## Code map
 
 ```
-src/shared/Sim.luau        The ball physics; the same on phone, PC and server
-src/shared/Board.luau      What happens between shots, and the power-ups
-src/shared/Rules.luau      Every number
+src/shared/Sim.luau           The ball physics; the same on phone, PC and server
+src/shared/Shapes.luau        Block shapes
+src/shared/Board.luau         What happens between shots, and the power-ups
+src/shared/Rules.luau         Every number
 src/shared/Monetization.luau  Robux items
-src/server/GameService.luau   Shots, buying, chests, joining and leaving
+src/server/GameService.luau   Shots, power-ups, prizes, joining and leaving
 src/server/PlayerData.luau    Saving
-src/server/Shop.luau, Boss.luau, Leaderboards.luau, WorldBuilder.luau
+src/server/Shop.luau, Leaderboards.luau, WorldBuilder.luau
 src/client/BoardView.luau     Draws a board and plays its shots
+src/client/Prism.luau, Icons.luau  3D blocks and 3D icons
 src/client/Play.luau          Aiming and camera
-src/client/Hud.luau, Windows.luau  Screen layout and pop-ups
+src/client/Hud.luau, Windows.luau, Ui.luau  Screen layout, windows and buttons
 ```
 
 Players only send an aim or a button press. The server plays every shot itself
-and works out the coins, so there is nothing useful to fake.
+and works out the score, so there is nothing useful to fake.

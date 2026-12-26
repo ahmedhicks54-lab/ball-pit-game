@@ -1,169 +1,254 @@
 --!strict
 --[[
-	Board: what happens between shots. Balls go back in the rack, the rocks move
-	up a row and a new row arrives. Clear every rock and a star ring appears. If a rock crosses the line the board is
+	Board: what happens between shots. Balls line up in the tube and equal
+	neighbours merge, the blocks climb a row and a new row arrives. Clear every
+	block and a ring of stars appears. If a block reaches the top the board is
 	"over": the run waits (for as long as you like) until a power-up saves it or
 	you end the run. Only the server uses this for real; clients get the result.
 ]]
 
 local Sim = require("./Sim")
+local Shapes = require("./Shapes")
 local Rules = require("./Rules")
 
+export type Mark = { y: number, row: number }
+
 export type Board = {
-	wave: number,
+	row: number, -- rows that have arrived so far
 	turn: number, -- goes up with every change, so shots can't be repeated
 	balls: { number }, -- levels, in launch order
 	rocks: { Sim.Rock },
+	marks: { Mark },
 	seed: number,
-	charge: number, -- towards the next nova ball
 	score: number,
 	top: number, -- biggest ball level made this run
 	over: boolean,
 	ring: number, -- shots left at the bonus star ring (0 = normal play)
-	meter: number, -- rocks broken towards the next chest
-	chest: boolean, -- the next row brings a chest
-}
-
--- The upgrades and perks that change how a board plays.
-export type Gear = {
-	power: number,
-	slots: number,
-	bounce: number,
-	blast: number,
-	shower: number,
-	strong: number, -- perk
-	head: number, -- perk
-	lucky: number, -- perk
+	big: number, -- the row that brings the next big block
+	deep: number, -- the row that turns the board into deep stacks
+	nextId: number,
+	prize: number, -- a new biggest ball whose reward is waiting (0 = none)
 }
 
 export type Random = (low: number?, high: number?) -> number
 
 local Board = {}
 
+local ROW, FIRST_Y = Sim.ROW, Sim.FIRST_Y
+
 local function bigger(a: number, b: number): boolean
 	return a > b
 end
 
--- A new ball: usually the smallest size, sometimes one or two sizes up, and
--- never the same as its neighbour, so the rack stays full of different balls.
-local function dropBall(balls: { number }, drop: number, random: Random)
-	local chance = random()
-	local level = drop + (if chance < 0.5 then 0 elseif chance < 0.8 then 1 else 2)
-	if level == balls[#balls] then
-		level = if level == drop then drop + 1 else drop
-	end
-	table.insert(balls, math.min(level, Sim.MAX_LEVEL))
+function Board.drop(board: Board): number
+	return Rules.dropLevel(board.top)
 end
 
-local function spawnRow(board: Board, random: Random, gold: boolean?)
-	local wave = board.wave
-	local hp = Rules.rockHp(wave)
-	local columns = {}
-	for c = 1, Sim.COLUMNS do
-		columns[c] = c
+local function add(board: Board, k: number, x: number, y: number, hp: number): Sim.Rock
+	local size = math.max(1, math.floor(hp))
+	local rock: Sim.Rock = { id = board.nextId, x = x, y = y, hp = size, max = size, k = k, a = 1, w = 0, f = 1 }
+	board.nextId += 1
+	table.insert(board.rocks, rock)
+	return rock
+end
+
+local SMALL = {
+	Shapes.SQUARE, Shapes.SQUARE, Shapes.ROUND, Shapes.ROUND, Shapes.PENTAGON,
+	Shapes.HEXAGON, Shapes.TRIANGLE, Shapes.KITE, Shapes.TRAPEZOID,
+}
+
+local function dress(rock: Sim.Rock, random: Random)
+	rock.k = SMALL[random(1, #SMALL)]
+	rock.a = random(1, 5)
+	if rock.k == Shapes.KITE or rock.k == Shapes.TRIANGLE then
+		rock.a = random(1, 3)
 	end
-	for i = Sim.COLUMNS, 2, -1 do
-		local j = random(1, i)
-		columns[i], columns[j] = columns[j], columns[i]
+end
+
+-- Rows alternate between 5 places and 4 places in between them.
+local function places(row: number): { number }
+	return if row % 2 == 0 then { 1, 3, 5, 7, 9 } else { 2, 4, 6, 8 }
+end
+
+local function fill(board: Board, rock: Sim.Rock, random: Random, rich: boolean?)
+	local chance = random()
+	local boost = if rich then 3 else 1
+	if chance < Rules.BALL_CHEST * boost then
+		rock.c = Sim.BALLS
+	elseif chance < (Rules.BALL_CHEST + Rules.SHARD) * boost then
+		rock.c = Sim.SHARD
+	elseif chance < (Rules.BALL_CHEST + Rules.SHARD + Rules.ITEM_CHEST) * boost then
+		rock.c = Sim.ITEM
 	end
-	local function add(kind: number, scale: number)
-		local c = table.remove(columns) :: number
-		local size = math.max(1, math.floor(hp * scale))
-		table.insert(board.rocks, { c = c, r = 1, hp = size, max = size, k = kind, g = gold })
-	end
-	if gold then
-		for _ = 1, 4 do
-			add(Sim.DIAMOND, 1)
-		end
+end
+
+local function small(board: Board, x: number, random: Random, rich: boolean?)
+	local hp = Rules.rockHp(board.row) * (0.4 + random() * 1.2)
+	local special = if board.row >= Rules.SPECIAL_FROM then random() else 1
+	local rock = add(board, Shapes.SQUARE, x, FIRST_Y, hp)
+	if special < Rules.MISSILE then
+		rock.k, rock.t, rock.c = Shapes.MISSILE, Rules.MISSILE_SHOTS, Sim.ITEM
+		rock.max = math.floor(Rules.rockHp(board.row) * Rules.MISSILE_HP)
+		rock.hp = rock.max
 		return
 	end
-	if board.chest then
-		board.chest = false
-		add(Sim.CHEST, 1)
-	end
-	if wave > 10 and random() < 0.1 then
-		add(Sim.MISSILE, 2)
-		board.rocks[#board.rocks].t = Rules.MISSILE_SHOTS
-	end
-	-- A free ball in many rows, and always in the first few.
-	if wave <= 5 or random() < 0.45 then
-		local c = table.remove(columns) :: number
-		table.insert(board.rocks, { c = c, r = 1, hp = 1, max = 1, k = Sim.ORB })
-	end
-	if wave > 6 and random() < 0.16 then
-		add(Sim.BOMB, 0.8)
-	end
-	local count = if wave <= 3 then 2 else random(2, 4)
-	for _ = 1, math.min(count, #columns - 1) do
-		local scale = 0.6 + random() * 0.8
-		if wave > 8 and random() < 0.12 then
-			scale *= 2.2
-		end
-		local shape = random()
-		add(
-			if shape < 0.25 then Sim.ROUND elseif shape < 0.45 then Sim.DIAMOND elseif shape < 0.65 then Sim.TRIANGLE else Sim.BOX,
-			scale
-		)
+	dress(rock, random)
+	if special < Rules.MISSILE + Rules.PRISM then
+		rock.p, rock.c = true, Sim.BALLS
+		rock.max = math.floor(Rules.rockHp(board.row) * Rules.PRISM_HP)
+		rock.hp = rock.max
+	else
+		fill(board, rock, random, rich)
 	end
 end
 
--- The bonus after a perfect clear: a circle of tough stars that pay a lot.
-local RING = { { 0, 2 }, { 1, 2 }, { 2, 1 }, { 2, 0 }, { 2, -1 }, { 1, -2 }, { 0, -2 }, { -1, -2 }, { -2, -1 }, { -2, 0 }, { -2, 1 }, { -1, 2 } }
+local function rise(board: Board, by: number)
+	for _, rock in board.rocks do
+		rock.y += by
+	end
+	for _, mark in board.marks do
+		mark.y += by
+	end
+end
 
-local function spawnRing(board: Board)
-	local hp = math.floor(Rules.rockHp(board.wave) * Rules.RING_HP)
-	for _, at in RING do
-		table.insert(board.rocks, { c = 3 + at[1], r = 4 + at[2], hp = hp, max = hp, k = Sim.STAR })
+-- The big ones need two rows of space.
+local function bigRow(board: Board, random: Random)
+	local hp = Rules.rockHp(board.row) * Rules.BIG_HP
+	local kind = random(1, 5)
+	local y = FIRST_Y + ROW / 2
+	if kind == 1 then
+		-- Capsule across the board
+		local rock = add(board, Shapes.CAPSULE, 5, FIRST_Y + 0.1, hp)
+		rock.w, rock.c = 4, Sim.SHARD
+		rock.y += 0.2
+	elseif kind == 2 then
+		-- Leaning capsule with a small block on each side
+		local rock = add(board, Shapes.CAPSULE, 4.6, y, hp)
+		rock.w, rock.a, rock.c = 3.2, 7, Sim.BALLS
+		small(board, 9, random)
+	elseif kind == 3 then
+		-- A wall of layers: 1 on top of 2 on top of 4
+		local slab = hp * 1.4 / 20
+		for layer = 0, 2 do
+			local count = 4 / 2 ^ layer
+			for i = 1, count do
+				local w = 10 / count / 2
+				local rock = add(board, Shapes.SLAB, (i - 0.5) * w * 2, FIRST_Y - 0.5 + layer * 0.96, slab * 4 ^ layer)
+				rock.w = w - 0.03
+				if layer == 1 or (layer == 0 and i % 2 == 1) then
+					rock.c = Sim.ONE_BALL
+				elseif layer == 2 then
+					rock.c = Sim.SHARD
+				end
+			end
+		end
+	elseif kind == 4 then
+		local rock = add(board, Shapes.GIANT_STAR, random(3, 7), y, hp)
+		rock.m, rock.c = 1, Sim.ITEM
+	else
+		local rock = add(board, Shapes.BOULDER, random(2, 4), y, hp)
+		rock.c = Sim.BALLS
+		small(board, 7, random)
+		small(board, 9, random)
+	end
+end
+
+-- Everything climbs and one new row slides in.
+local function nextRow(board: Board, random: Random, rich: boolean?)
+	board.row += 1
+	local big = not rich and board.row >= board.big
+	rise(board, if big then ROW * 2 else ROW)
+	if board.row % Rules.MARK_EVERY == 0 then
+		table.insert(board.marks, { y = FIRST_Y + ROW / 2, row = board.row })
+	end
+	if big then
+		board.big = board.row + Rules.BIG_EVERY
+		bigRow(board, random)
+		return
+	end
+	local spots = places(board.row)
+	for i = #spots, 2, -1 do
+		local j = random(1, i)
+		spots[i], spots[j] = spots[j], spots[i]
+	end
+	local count = if #spots == 5 then random(3, 4) else random(2, 4)
+	if rich then
+		count = 4
+	end
+	for i = 1, count do
+		small(board, spots[i], random, rich)
+	end
+end
+
+-- The bonus after a perfect clear: a circle of tough stars that give a lot.
+local RING_X = { 0, 1.9, 3.1, 3.1, 1.9, 0, -1.9, -3.1, -3.1, -1.9 }
+local RING_Y = { 3.3, 2.7, 1, -1, -2.7, -3.3, -2.7, -1, 1, 2.7 }
+local RING_GIFTS = { Sim.BALLS, 0, Sim.SHARD, Sim.ONE_BALL, 0, Sim.ITEM, Sim.ONE_BALL, 0, Sim.SHARD, 0 }
+
+local function starRing(board: Board)
+	local hp = Rules.rockHp(board.row) * Rules.RING_HP
+	for i, x in RING_X do
+		local rock = add(board, Shapes.STAR, 5 + x, 9 + RING_Y[i], hp)
+		if RING_GIFTS[i] > 0 then
+			rock.c = RING_GIFTS[i]
+		end
 	end
 	board.ring = Rules.RING_SHOTS
 end
 
-local function countBroken(board: Board, broken: number, gear: Gear)
-	board.meter += broken
-	local need = Rules.chestRocks(gear.lucky)
-	if board.meter >= need and not board.chest then
-		board.meter = math.min(board.meter - need, need - 1)
-		board.chest = true
-	end
-end
-
-local function rise(board: Board)
-	local kept = {}
+-- The blocks stretch out into deep, colourful stacks.
+local function deepen(board: Board, random: Random): boolean
+	local any = false
 	for _, rock in board.rocks do
-		rock.r += 1
-		if not (rock.k == Sim.ORB and rock.r >= Sim.ROWS) then
-			table.insert(kept, rock)
+		if rock.k <= Shapes.TRAPEZOID and not rock.u then
+			any = true
+			rock.u = true
+			rock.p = nil
+			rock.max = math.floor(rock.max * Rules.DEEP_HP)
+			rock.hp = math.floor(rock.hp * Rules.DEEP_HP)
+			if not rock.c and random() < Rules.DEEP_BALL then
+				rock.c = Sim.ONE_BALL
+			end
 		end
 	end
-	board.rocks = kept
+	return any
+end
+
+function Board.highest(board: Board): number
+	local top = 0
+	for _, rock in board.rocks do
+		local y = rock.y
+		if rock.k == Shapes.GIANT_STAR or rock.k == Shapes.BOULDER then
+			y += 0.8 * rock.f -- its top half is a row higher
+		end
+		top = math.max(top, y)
+	end
+	return top
 end
 
 local function checkOver(board: Board)
-	board.over = false
-	for _, rock in board.rocks do
-		if rock.r >= Sim.ROWS then
-			board.over = true
-			return
-		end
-	end
+	board.over = board.ring == 0 and Board.highest(board) >= Sim.DEAD_Y
 end
 
 local function changed(board: Board, random: Random)
 	board.turn += 1
 	board.seed = random(1, 2 ^ 30)
+	checkOver(board)
 end
 
--- Lifts old small balls to today's ball level, and makes room when the rack is
--- too full.
-function Board.tidy(board: Board, gear: Gear)
-	local low = Rules.dropLevel(gear.power, gear.strong)
+-- Lifts leftover tiny balls to the smallest size chests give, and makes room
+-- when the tube is full.
+local function tidy(board: Board)
 	local balls = board.balls
+	for _, level in balls do
+		board.top = math.max(board.top, level)
+	end
+	local low = Board.drop(board)
 	for i, level in balls do
 		balls[i] = math.clamp(level, low, Sim.MAX_LEVEL)
 	end
-	local limit = Rules.maxBalls(gear.slots)
-	while #balls > limit do
-		-- Fuse the smallest pair, wherever it is; no pair: let the smallest go.
+	while #balls > Rules.MAX_BALLS do
+		-- Merge the smallest pair, wherever it is; no pair: let the smallest go.
 		local seen: { [number]: number } = {}
 		local first, second, smallest = 0, 0, 1
 		for i, level in balls do
@@ -183,97 +268,69 @@ function Board.tidy(board: Board, gear: Gear)
 			table.remove(balls, smallest)
 		end
 	end
-	for _, level in balls do
-		board.top = math.max(board.top, level)
+end
+
+-- After the balls changed: notices a new biggest ball and offers its reward.
+local function settle(board: Board, topBefore: number)
+	tidy(board)
+	if board.top > topBefore and board.top >= Rules.PRIZE_FROM then
+		board.prize = board.top
 	end
 end
 
--- Power upgrades double every ball you have, not just new ones.
-function Board.double(board: Board, gear: Gear)
-	for i, level in board.balls do
-		board.balls[i] = math.min(level + 1, Sim.MAX_LEVEL)
-	end
-	Board.tidy(board, gear)
-end
-
-function Board.new(gear: Gear, random: Random): Board
+function Board.new(random: Random): Board
 	local board: Board = {
-		wave = Rules.startWave(gear.head),
+		row = 0,
 		turn = 1,
-		balls = {},
+		balls = table.clone(Rules.FIRST_BALLS),
 		rocks = {},
+		marks = {},
 		seed = random(1, 2 ^ 30),
-		charge = 0,
 		score = 0,
-		top = Rules.dropLevel(gear.power, gear.strong) + 2,
+		top = Rules.FIRST_BALLS[#Rules.FIRST_BALLS],
 		over = false,
 		ring = 0,
-		meter = 0,
-		chest = false,
+		big = Rules.BIG_FIRST,
+		deep = Rules.DEEP_FIRST,
+		nextId = 1,
+		prize = 0,
 	}
-	for _ = 1, Rules.START_BALLS do
-		dropBall(board.balls, Rules.dropLevel(gear.power, gear.strong), random)
+	for _, sizes in Rules.FIRST_ROWS do
+		board.row += 1
+		rise(board, ROW)
+		for i, x in places(if #sizes == 5 then 2 else 1) do
+			dress(add(board, Shapes.SQUARE, x, FIRST_Y, sizes[i]), random)
+		end
 	end
-	for _ = 1, 3 do
-		rise(board)
-		spawnRow(board, random)
-	end
+	-- The very first chest is always there, so everyone sees one right away.
+	board.rocks[7].c = Sim.BALLS
 	return board
 end
 
-function Board.shot(board: Board, aim: number, gear: Gear): Sim.Shot
-	return {
-		balls = board.balls,
-		rocks = board.rocks,
-		seed = board.seed,
-		aim = aim,
-		bounces = Rules.bounces(gear.bounce),
-		blast = Rules.blast(gear.blast),
-		drop = Rules.dropLevel(gear.power, gear.strong),
-		nova = board.charge >= Rules.NOVA_CHARGE,
-	}
-end
-
-function Board.combo(v: Sim.Volley): number
-	return v.broken + v.merges
+function Board.shot(board: Board, aim: number): Sim.Shot
+	return { balls = board.balls, rocks = board.rocks, seed = board.seed, aim = aim, drop = Board.drop(board) }
 end
 
 export type Outcome = {
 	cleared: boolean, -- perfect clear
-	line: { number }, -- the rack before it merged
+	deep: boolean, -- the blocks just turned into deep stacks
+	marks: number, -- marker chests that reached the top
+	line: { number }, -- the tube before it merged
 	steps: { number }, -- each merge, see Sim.mergeLine
 }
 
 -- Applies a finished volley.
-function Board.advance(board: Board, v: Sim.Volley, gear: Gear, random: Random): Outcome
-	local drop = Rules.dropLevel(gear.power, gear.strong)
-	if board.charge >= Rules.NOVA_CHARGE then
-		board.charge = 0
-	end
-	board.score = math.min(board.score + v.score, 1e300)
-
+function Board.advance(board: Board, v: Sim.Volley, random: Random): Outcome
+	board.score = math.min(board.score + v.damage, 1e300)
+	local topBefore = board.top
 	local balls = table.clone(v.returned)
-	local gained = 1 + v.orbs
-	if random() < Rules.showerChance(gear.shower) then
-		gained += 1
-	end
-	for _ = 1, gained do
-		dropBall(balls, drop, random)
-	end
-	for i, level in balls do
-		balls[i] = math.max(level, drop)
-	end
 	local line = table.clone(balls)
 	local steps = Sim.mergeLine(balls)
 	board.balls = balls
-	Board.tidy(board, gear)
-	board.charge = math.min(board.charge + Board.combo(v) + #steps, Rules.NOVA_CHARGE)
-	local outcome: Outcome = { cleared = false, line = line, steps = steps }
+	settle(board, topBefore)
+	local outcome: Outcome = { cleared = false, deep = false, marks = 0, line = line, steps = steps }
 
-	countBroken(board, v.broken, gear)
-
-	local rocks = {}
-	local cleared = true
+	local rocks: { Sim.Rock } = {}
 	for _, rock in v.rocks do
 		if rock.hp > 0 then
 			if rock.t then
@@ -283,40 +340,56 @@ function Board.advance(board: Board, v: Sim.Volley, gear: Gear, random: Random):
 				end
 			end
 			table.insert(rocks, rock)
-			if rock.k ~= Sim.ORB then
-				cleared = false
-			end
 		end
 	end
 	board.rocks = rocks
-	changed(board, random)
 
 	if board.ring > 0 then
-		-- Nothing rises while the stars are out.
+		-- Nothing climbs while the stars are out.
 		board.ring -= 1
-		if not cleared and board.ring > 0 then
-			return outcome
+		if #rocks == 0 or board.ring == 0 then
+			board.ring = 0
+			board.rocks = {}
+			for _ = 1, 3 do
+				nextRow(board, random)
+			end
 		end
-		board.ring = 0
-		board.rocks = {}
-		for _ = 1, 4 do
-			board.wave += 1
-			rise(board)
-			spawnRow(board, random)
-		end
-		return outcome
-	elseif cleared then
-		board.wave += Rules.CLEAR_SKIP
-		board.rocks = {}
-		spawnRing(board)
+	elseif #rocks == 0 then
+		starRing(board)
 		outcome.cleared = true
-		return outcome
+	else
+		-- An almost empty board gets more than one row.
+		local rows = 1
+		if #rocks <= 3 and Board.highest(board) < FIRST_Y + ROW * 2.5 then
+			rows = random(1, 3)
+		end
+		for _ = 1, rows do
+			nextRow(board, random)
+		end
+		if board.row >= board.deep and #board.rocks >= 5 then
+			outcome.deep = deepen(board, random)
+			board.deep = board.row + Rules.DEEP_EVERY + random(0, 5)
+		end
 	end
-	board.wave += 1
-	rise(board)
-	spawnRow(board, random)
-	checkOver(board)
+	for i = #board.marks, 1, -1 do
+		if board.marks[i].y >= Sim.DANGER_Y - 0.5 then
+			table.remove(board.marks, i)
+			outcome.marks += 1
+		end
+	end
+	changed(board, random)
 	return outcome
+end
+
+-- Adds balls to the end of the tube (vault, reward dial, bought balls).
+function Board.give(board: Board, levels: { number }, random: Random)
+	local topBefore = board.top
+	for _, level in levels do
+		table.insert(board.balls, math.min(level, Sim.MAX_LEVEL))
+	end
+	Sim.mergeLine(board.balls)
+	settle(board, topBefore)
+	changed(board, random)
 end
 
 -- Power-ups ---------------------------------------------------------------------
@@ -324,124 +397,79 @@ end
 -- Why a power-up can't be used right now, or nil if it can.
 function Board.blocked(board: Board, id: string): string?
 	if board.over and not Rules.ItemById[id].rescue then
-		return "That can't save this run. Try a Star Bomb or Gravity Press!"
+		return "That can't save this run. Try a Nova Bomb or a Star Press!"
 	end
-	local solid, top = 0, 0
-	for _, rock in board.rocks do
-		if rock.k ~= Sim.ORB then
-			solid += 1
-			top = math.max(top, rock.r)
-		end
+	if id == "sort" then
+		return if #board.balls < 2 then "You need at least two balls for that!" else nil
 	end
-	if board.ring > 0 and id ~= "fuse" then
+	if board.ring > 0 then
 		return "Save it! The star ring can't hurt you."
 	end
-	if solid == 0 and (id == "bomb" or id == "press") then
-		return "There are no rocks to hit!"
+	local top = Board.highest(board)
+	if top == 0 then
+		return "There are no blocks to use it on!"
 	end
-	if id == "gold" and top >= Sim.ROWS - 1 then
-		return "No room! Your rocks are too close to the line."
+	if id == "lift" and top + ROW * Rules.LIFT_ROWS >= Sim.DEAD_Y then
+		return "No room! Your blocks are too close to the top."
 	end
-	if id == "press" and top <= 1 then
-		return "Your rocks are already at the bottom!"
+	if id == "press" and top < FIRST_Y + 0.5 then
+		return "Your blocks are already at the bottom!"
 	end
 	return nil
 end
 
-export type ItemResult = { broken: number, pay: number, chests: number }
+export type ItemResult = { broken: number, shards: number, items: number, chests: number }
 
 -- Uses a power-up. Check Board.blocked first.
-function Board.use(board: Board, id: string, gear: Gear, random: Random): ItemResult
-	local result: ItemResult = { broken = 0, pay = 0, chests = 0 }
+function Board.use(board: Board, id: string, random: Random): ItemResult
+	local result: ItemResult = { broken = 0, shards = 0, items = 0, chests = 0 }
 	if id == "bomb" then
-		local rows: { [number]: boolean } = {}
-		local left = Rules.BOMB_ROWS
-		for r = Sim.ROWS + 1, 1, -1 do
-			local solid = false
-			for _, rock in board.rocks do
-				solid = solid or (rock.r == r and rock.k ~= Sim.ORB)
-			end
-			if solid and left > 0 then
-				rows[r] = true
-				left -= 1
-			end
-		end
-		local kept = {}
+		local limit = Board.highest(board) - ROW * (Rules.BOMB_ROWS - 0.5)
+		local kept, balls = {}, {}
 		for _, rock in board.rocks do
-			if rows[rock.r] and rock.k ~= Sim.ORB then
-				result.broken += 1
-				result.pay += Sim.payFor(rock)
-				board.score = math.min(board.score + rock.max, 1e300)
-				if rock.k == Sim.CHEST then
-					result.chests += 1
-					for _ = 1, Sim.CHEST_BALLS do
-						table.insert(board.balls, Rules.dropLevel(gear.power, gear.strong))
-					end
-				end
-			else
+			if rock.y < limit then
 				table.insert(kept, rock)
+				continue
+			end
+			result.broken += 1
+			board.score = math.min(board.score + rock.hp, 1e300)
+			if rock.c == Sim.SHARD then
+				result.shards += 1
+			elseif rock.c == Sim.ITEM then
+				result.items += 1
+				result.chests += 1
+			elseif rock.c then
+				result.chests += 1
+				for _ = 1, Sim.ballsInside(rock, random()) do
+					table.insert(balls, Sim.lootLevel(Board.drop(board), random()))
+				end
 			end
 		end
 		board.rocks = kept
-		countBroken(board, result.broken, gear)
-		Board.tidy(board, gear)
+		Board.give(board, balls, random)
+		if #kept == 0 then
+			nextRow(board, random)
+		end
 	elseif id == "press" then
-		-- One rock per column, holding everything that was in it. Chests stay chests.
-		local columns: { [number]: Sim.Rock } = {}
-		local orbs = {}
+		local base = FIRST_Y - 1
 		for _, rock in board.rocks do
-			if rock.k == Sim.ORB then
-				table.insert(orbs, rock)
-				continue
-			end
-			local base = columns[rock.c]
-			if base then
-				base.hp += rock.hp
-				base.max += rock.max
-				base.k = if base.k == Sim.CHEST or rock.k == Sim.CHEST then Sim.CHEST else base.k
-				base.g = base.g or rock.g
-				base.t = nil
-				if base.k == Sim.MISSILE then
-					base.k = Sim.BOX
-				end
-			else
-				rock.r = 1
-				columns[rock.c] = rock
-			end
+			rock.y = base + (rock.y - base) * 0.5
+			rock.f = math.max(rock.f * 0.55, 0.3)
 		end
-		board.rocks = {}
-		for _, rock in columns do
-			table.insert(board.rocks, rock)
+		for _, mark in board.marks do
+			mark.y = base + (mark.y - base) * 0.5
 		end
-		for _, orb in orbs do
-			if orb.r > 1 or not columns[orb.c] then
-				table.insert(board.rocks, orb)
-			end
+	elseif id == "lift" then
+		for _ = 1, Rules.LIFT_ROWS do
+			nextRow(board, random, true)
 		end
-	elseif id == "fuse" then
-		local balls = board.balls
-		table.sort(balls, bigger)
-		local i = #balls
-		while i > 1 do
-			if balls[i] == balls[i - 1] then
-				table.remove(balls, i)
-				balls[i - 1] += 1
-				table.sort(balls, bigger)
-				i = #balls
-			else
-				i -= 1
-			end
-		end
-		for index in balls do
-			balls[index] += 1
-		end
-		Board.tidy(board, gear)
-	elseif id == "gold" then
-		rise(board)
-		spawnRow(board, random, true)
+	elseif id == "sort" then
+		local topBefore = board.top
+		table.sort(board.balls, bigger)
+		Sim.mergeLine(board.balls)
+		settle(board, topBefore)
 	end
 	changed(board, random)
-	checkOver(board)
 	return result
 end
 

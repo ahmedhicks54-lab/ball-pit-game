@@ -1,5 +1,5 @@
 --!strict
--- Skins: looks for your balls. They drop from chests (never sold for Robux).
+-- Skins: looks for your balls. They come out of the star vault (never sold for Robux).
 -- hue/spread: which part of the rainbow the ball numbers run through.
 
 export type Skin = {

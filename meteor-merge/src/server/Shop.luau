@@ -1,6 +1,6 @@
 --!strict
 --[[
-	Shop: passes and Robux purchases (IDs in Shared/Monetization).
+	Shop: the pass and Robux purchases (IDs in Shared/Monetization).
 	A purchase is only confirmed to Roblox once it is in the player's save, and
 	each purchase ID is remembered, so nobody pays without getting the item and
 	nobody gets it twice.
@@ -21,11 +21,6 @@ local MAX_RECEIPTS = 100
 
 local Shop = {}
 
-local PASSES = {
-	{ id = Monetization.DOUBLE_COINS_PASS_ID, attribute = Monetization.DOUBLE_ATTRIBUTE },
-	{ id = Monetization.HYPER_SPEED_PASS_ID, attribute = Monetization.HYPER_ATTRIBUTE },
-}
-
 local function owns(player: Player, passId: number): boolean
 	if RunService:IsStudio() and Monetization.STUDIO_GIVE_PASSES then
 		return true
@@ -43,12 +38,10 @@ local function owns(player: Player, passId: number): boolean
 	return false
 end
 
-local function checkPasses(player: Player)
-	for _, pass in PASSES do
-		if owns(player, pass.id) then
-			player:SetAttribute(pass.attribute, true)
-			GameService.refresh(player)
-		end
+local function checkPass(player: Player)
+	if owns(player, Monetization.VIP_PASS_ID) then
+		player:SetAttribute(Monetization.VIP_ATTRIBUTE, true)
+		GameService.refresh(player)
 	end
 end
 
@@ -63,7 +56,7 @@ local function onReceipt(receipt: { [string]: any }): Enum.ProductPurchaseDecisi
 	local id = tostring(receipt.PurchaseId)
 	local receipts = profile.data.receipts
 	if not table.find(receipts, id) then
-		if not GameService.give(player, product.gives) then
+		if not GameService.give(player, product) then
 			return later
 		end
 		table.insert(receipts, id)
@@ -78,16 +71,14 @@ local function onReceipt(receipt: { [string]: any }): Enum.ProductPurchaseDecisi
 end
 
 function Shop.start()
-	Players.PlayerAdded:Connect(checkPasses)
+	Players.PlayerAdded:Connect(checkPass)
 	for _, player in Players:GetPlayers() do
-		task.spawn(checkPasses, player)
+		task.spawn(checkPass, player)
 	end
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(function(player: Player, passId: number, purchased: boolean)
-		for _, pass in PASSES do
-			if purchased and pass.id ~= 0 and pass.id == passId then
-				player:SetAttribute(pass.attribute, true)
-				GameService.refresh(player)
-			end
+		if purchased and passId ~= 0 and passId == Monetization.VIP_PASS_ID then
+			player:SetAttribute(Monetization.VIP_ATTRIBUTE, true)
+			GameService.refresh(player)
 		end
 	end)
 	MarketplaceService.ProcessReceipt = onReceipt
@@ -98,7 +89,7 @@ function Shop.start()
 			if name == "studioBuy" and typeof(key) == "string" then
 				local product = Monetization.byKey(key)
 				if product and product.id == 0 then
-					GameService.give(player, product.gives)
+					GameService.give(player, product)
 				end
 			end
 		end)

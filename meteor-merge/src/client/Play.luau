@@ -1,8 +1,8 @@
 --!strict
 --[[
 	Play: turns drags into shots and points the camera at your board.
-	Drag anywhere on the board to aim, let go to fire. Space or a gamepad's A
-	button fires too; the gamepad stick or the A/D keys move the aim.
+	Drag anywhere to aim, let go to fire. Space or a gamepad's A button fires
+	too; the gamepad stick or the A/D keys move the aim.
 ]]
 
 local Players = game:GetService("Players")
@@ -16,10 +16,11 @@ local Sim = require(Shared.Sim)
 local Layout = require(Shared.Layout)
 local Sounds = require(Shared.Sounds)
 local Types = require(Shared.Types)
-local Format = require(Shared.Format)
+local Rules = require(Shared.Rules)
 local Boards = require(script.Parent.Boards)
 local BoardView = require(script.Parent.BoardView)
 local ClientState = require(script.Parent.ClientState)
+local Prism = require(script.Parent.Prism)
 local Hud = require(script.Parent.Hud)
 local Windows = require(script.Parent.Windows)
 
@@ -28,9 +29,10 @@ local FireRemote = Remotes:WaitForChild("Fire") :: RemoteEvent
 local ActionRemote = Remotes:WaitForChild("Action") :: RemoteEvent
 
 local S = Layout.SCALE
-local FIELD_OF_VIEW = 40
-local DOTS = 26
-local AUTO_PAUSE = 0.45
+local FIELD_OF_VIEW = 30
+local TILT = CFrame.Angles(math.rad(-4), math.rad(-5), 0) -- see the board a little from above and the side
+local DOTS = 30
+local LOST_AFTER = 8 -- seconds to wait for the server before asking again
 
 local Play = {}
 
@@ -38,15 +40,17 @@ local player = Players.LocalPlayer
 local aiming: InputObject? = nil
 local aim = 0
 local stick = 0
-local idleFor = 0
+local waited = 0
 local shotsFired = 0
 local dots: { Part } = {}
+local target: BasePart? = nil -- the crosshair
+local backdrop: BasePart? = nil
 local dotsShown = 0
 local hint: BillboardGui? = nil
 
 -- Camera -----------------------------------------------------------------------------
 
--- Puts the camera where the whole board exactly fills the free part of the screen.
+-- Puts the camera where the board lands exactly on the Hud's canvas.
 local function frameBoard(view: BoardView.BoardView)
 	local camera = Workspace.CurrentCamera
 	if not camera then
@@ -54,21 +58,47 @@ local function frameBoard(view: BoardView.BoardView)
 	end
 	local screen = camera.ViewportSize
 	local inset = game:GetService("GuiService"):GetGuiInset()
-	local area = Hud.boardArea
-	local left, right = -Layout.TUBE - 1.2, Layout.BOARD_WIDTH + Layout.TUBE + 1.2
-	local bottom, top = -Layout.GUTTER - 1.4, Layout.BOARD_HEIGHT + Layout.RACK + 1.4
-	local pixels = math.min(area.Width / (right - left), area.Height / (top - bottom)) -- per stud
+	local area = Hud.canvas
+	local pixels = area.Width / ((Layout.RIGHT - Layout.LEFT) * S) -- per stud
 	if pixels <= 0 then
 		return
 	end
 	local distance = screen.Y / 2 / (math.tan(math.rad(FIELD_OF_VIEW / 2)) * pixels)
-	local centerX = (area.Min.X + area.Max.X) / 2 + inset.X
-	local centerY = (area.Min.Y + area.Max.Y) / 2 + inset.Y
-	local x = (left + right) / 2 + (screen.X / 2 - centerX) / pixels
-	local y = (bottom + top) / 2 - (screen.Y / 2 - centerY) / pixels
+	-- The board's middle, and how far it is from the middle of the screen
+	local x, y = (Layout.LEFT + Layout.RIGHT) / 2 * S, (Layout.BOTTOM + Layout.TOP) / 2 * S
+	local offX = ((area.Min.X + area.Max.X) / 2 + inset.X - screen.X / 2) / pixels
+	local offY = ((area.Min.Y + area.Max.Y) / 2 + inset.Y - screen.Y / 2) / pixels
 	camera.CameraType = Enum.CameraType.Scriptable
 	camera.FieldOfView = FIELD_OF_VIEW
-	camera.CFrame = view.home * CFrame.new(x, y, distance)
+	camera.CFrame = view.home * CFrame.new(x, y, 0) * TILT * CFrame.new(-offX, offY, distance)
+end
+
+-- A calm wall behind your own board, so the plaza doesn't distract.
+local function setBackdrop(view: BoardView.BoardView, on: boolean)
+	if on and not backdrop then
+		local wall = Prism.part("Part", Vector3.new(400, 90, 1), Color3.fromRGB(64, 40, 160))
+		wall.Transparency = 1
+		wall.CFrame = view.home * CFrame.new(Layout.BOARD_WIDTH / 2, Layout.BOARD_HEIGHT / 2, -9)
+		local surface = Instance.new("SurfaceGui")
+		surface.Face = Enum.NormalId.Back
+		surface.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+		surface.PixelsPerStud = 4
+		surface.LightInfluence = 0
+		local paint = Instance.new("Frame")
+		paint.Size = UDim2.fromScale(1, 1)
+		paint.BorderSizePixel = 0
+		paint.BackgroundColor3 = Color3.new(1, 1, 1)
+		local gradient = Instance.new("UIGradient")
+		gradient.Color = ColorSequence.new(Color3.fromRGB(255, 120, 130), Color3.fromRGB(84, 44, 190))
+		gradient.Rotation = 90
+		gradient.Parent = paint
+		paint.Parent = surface
+		surface.Parent = wall
+		backdrop = wall
+	end
+	if backdrop then
+		backdrop.Parent = if on then view.folder else nil
+	end
 end
 
 local function setControls(on: boolean)
@@ -88,6 +118,9 @@ end
 
 local function onWalk(walking: boolean)
 	Boards.watching = walking
+	if Boards.own then
+		setBackdrop(Boards.own, not walking)
+	end
 	setControls(walking)
 	local camera = Workspace.CurrentCamera
 	if walking and camera then
@@ -109,6 +142,9 @@ local function hideDots()
 		dots[i].Transparency = 1
 	end
 	dotsShown = 0
+	if target then
+		target.Transparency = 1
+	end
 end
 
 local function showDots(view: BoardView.BoardView)
@@ -116,7 +152,7 @@ local function showDots(view: BoardView.BoardView)
 	if not snapshot then
 		return
 	end
-	local path = Sim.preview(snapshot.rocks, aim, DOTS, 7)
+	local path = Sim.preview(snapshot.rocks, aim, DOTS, 5)
 	for i = 1, DOTS do
 		local dot = dots[i]
 		if not dot then
@@ -128,20 +164,32 @@ local function showDots(view: BoardView.BoardView)
 			dot.CanTouch = false
 			dot.CastShadow = false
 			dot.Material = Enum.Material.Neon
-			dot.Color = Color3.fromRGB(255, 240, 190)
+			dot.Color = Color3.fromRGB(255, 248, 230)
 			dot.Parent = view.folder
 			dots[i] = dot
 		end
 		local point = path[i]
 		if point then
-			dot.Size = Vector3.one * (if i == #path then 1.3 else 0.85 - i * 0.015)
-			dot.CFrame = CFrame.new(Layout.toWorld(view.home, point.X, point.Y, 0))
+			dot.Size = Vector3.one * 0.55
+			dot.CFrame = view.home * CFrame.new(point.X * S, point.Y * S, 0)
 			dot.Transparency = 0.15
 		else
 			dot.Transparency = 1
 		end
 	end
 	dotsShown = DOTS
+	local last = path[#path]
+	if last then
+		local ring = target
+		if not ring then
+			ring = Prism.cylinder(2.2, 0.15, Color3.fromRGB(255, 248, 230), Enum.Material.Neon)
+			ring.Parent = view.folder
+			target = ring
+		end
+		(ring :: BasePart).Transparency = 0.45;
+		(ring :: BasePart).CFrame = view.home * CFrame.new(last.X * S, last.Y * S, 1.6) * Prism.FACING
+	end
+	view:pointLauncher(aim)
 end
 
 local function aimAt(view: BoardView.BoardView, screenPosition: Vector3)
@@ -179,8 +227,9 @@ local function fire()
 		hint:Destroy()
 		hint = nil
 	end
-	FireRemote:FireServer(aim, snapshot.turn, Hud.speed)
-	view:shoot(aim, Hud.speed)
+	FireRemote:FireServer(aim, snapshot.turn)
+	view:shoot(aim)
+	Hud.setDamage(0)
 	hideDots()
 end
 
@@ -228,13 +277,23 @@ local function onFrame(dt: number)
 	if not Hud.walking then
 		frameBoard(view)
 	end
+	-- Fast forward shows up when a shot takes long.
+	Hud.setFast(view.volley ~= nil and (view.seconds > Rules.FAST_AFTER or view.speed > 1), view.speed > 1)
+	-- If the server's answer got lost, ask for the board again.
+	if view.volley and view.volley.done and not view.pending then
+		waited += dt
+		if waited > LOST_AFTER then
+			waited = 0
+			ActionRemote:FireServer("sync")
+		end
+	else
+		waited = 0
+	end
 	local ready = canShoot()
 	if not ready then
-		idleFor = 0
 		hideDots()
 		return
 	end
-	idleFor += dt
 	local keys = stick
 	if UserInputService:IsKeyDown(Enum.KeyCode.A) or UserInputService:IsKeyDown(Enum.KeyCode.Left) then
 		keys -= 1
@@ -245,19 +304,12 @@ local function onFrame(dt: number)
 	if keys ~= 0 then
 		aim = math.clamp(math.round(aim + keys * dt * 900), -Sim.AIM_STEPS, Sim.AIM_STEPS)
 	end
-	if Hud.auto and not aiming then
-		if idleFor > AUTO_PAUSE then
-			aim = math.random(-750, 750)
-			fire()
-		end
-		return
-	end
 	showDots(view)
 end
 
 local function addHint(view: BoardView.BoardView)
 	local gui = Instance.new("BillboardGui")
-	gui.Size = UDim2.fromScale(24, 5)
+	gui.Size = UDim2.fromScale(17, 4)
 	gui.StudsOffsetWorldSpace = Vector3.zero
 	gui.AlwaysOnTop = true
 	gui.Adornee = view.spark
@@ -270,7 +322,7 @@ local function addHint(view: BoardView.BoardView)
 	label.TextColor3 = Color3.new(1, 1, 1)
 	label.Text = "Drag to aim, let go to fire!"
 	label.Parent = gui
-	view.spark.CFrame = view.home * CFrame.new(Layout.BOARD_WIDTH / 2, Layout.BOARD_HEIGHT * 0.55, 2)
+	view.spark.CFrame = view.home * CFrame.new(Layout.BOARD_WIDTH / 2, Layout.BOARD_HEIGHT * 0.68, 2)
 	gui.Parent = view.folder
 	hint = gui
 end
@@ -283,27 +335,30 @@ local function onOwnBoard(view: BoardView.BoardView)
 			Sounds.play("Over")
 		end
 		Windows.setRescue(snapshot.over)
+		Windows.setPrize(snapshot.prize)
 	end
 	view.onSettled = function(message: Types.BoardMessage)
-		ClientState.release(1)
 		showBoard()
-		if message.bigBall then
-			Hud.toast(`New biggest ball: {Format.ball(message.bigBall)}!`, Color3.fromRGB(255, 205, 70))
-		end
 		if message.loot then
 			Hud.showLoot(message.loot)
 		end
 		if message.cleared then
 			Sounds.play("Clear")
-			Hud.toast("BOARD CLEARED! Star ring!", Color3.fromRGB(255, 205, 70))
+			Hud.announce("BOARD CLEARED!")
+		elseif message.deep then
+			Sounds.play("Clear", 1.2)
+			Hud.announce("DEEP BLOCKS!")
 		end
 	end
-	view.onCombo = Hud.showCombo
-	view.onMerge = Hud.showMerge
-	view.onBreak = function()
-		ClientState.release(0.12)
+	view.onDamage = function(damage: number)
+		local sum = 0
+		for _, level in (view.snapshot :: Types.Snapshot).balls do
+			sum += 2 ^ level
+		end
+		Hud.setDamage(damage, damage > sum * 12)
 	end
-	-- Boards that change without a shot (power-ups, upgrades, a new run)
+	view.onMerge = Hud.showMerge
+	-- Boards that change without a shot (power-ups, rewards, a new run)
 	local shown: Types.Snapshot? = nil
 	RunService.Heartbeat:Connect(function()
 		if view.snapshot ~= shown and not view.volley then
@@ -312,7 +367,7 @@ local function onOwnBoard(view: BoardView.BoardView)
 		end
 	end)
 	local state = ClientState.state
-	if state and state.best <= 3 then
+	if state and state.best == 0 then
 		addHint(view)
 	end
 	onWalk(false)
@@ -328,6 +383,12 @@ function Play.start()
 		end
 		Sounds.play("Item")
 		ActionRemote:FireServer("use", id)
+	end
+	Hud.onFast = function()
+		local view = Boards.own
+		if view and view.volley then
+			view.speed = if view.speed > 1 then 1 else Rules.FAST_SPEED
+		end
 	end
 	Boards.OwnReady:Connect(onOwnBoard)
 	UserInputService.InputBegan:Connect(onBegan)
