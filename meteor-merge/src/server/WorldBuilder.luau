@@ -100,13 +100,17 @@ function WorldBuilder.ensureBoard(slot: number)
 		)
 		stripe.CanCollide = false
 	end
-	bar("WallLeft", -0.3, H / 2, 0.6, H, FRAME)
-	bar("WallRight", W + 0.3, H / 2, 0.6, H, FRAME)
+	-- The inner walls and shelf are shallow, so they never hide a ball or rock.
+	local function thin(name: string, x: number, y: number, w: number, h: number)
+		part(folder, name, Vector3.new(w, h, 1), at * CFrame.new(x, y, -1.1), FRAME)
+	end
+	thin("WallLeft", -0.3, H / 2, 0.6, H)
+	thin("WallRight", W + 0.3, H / 2, 0.6, H)
+	thin("RackShelf", W / 2, H + 0.2, W, 0.4)
 	bar("OuterLeft", -T - 0.4, middle, 0.8, tall + 1.6, FRAME)
 	bar("OuterRight", W + T + 0.4, middle, 0.8, tall + 1.6, FRAME)
 	bar("Top", W / 2, top + 0.4, W + T * 2, 0.8, FRAME)
 	bar("Bottom", W / 2, bottom - 0.4, W + T * 2, 0.8, FRAME)
-	bar("RackShelf", W / 2, H + 0.2, W, 0.4, FRAME)
 	-- Glowing strips at the back of the tubes the balls ride up
 	for _, x in { -T / 2 - 0.3, W + T / 2 + 0.3 } do
 		part(folder, "Tube", Vector3.new(0.5, H, 0.2), at * CFrame.new(x, H / 2, -1.6), TUBE, Enum.Material.Neon)
