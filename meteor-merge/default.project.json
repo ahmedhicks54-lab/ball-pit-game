@@ -1,0 +1,32 @@
+{
+  "name": "meteor-merge",
+  "tree": {
+    "$className": "DataModel",
+    "Workspace": {
+      "$properties": { "StreamingEnabled": false }
+    },
+    "StarterGui": {
+      "$properties": { "ScreenOrientation": "Sensor" }
+    },
+    "ReplicatedStorage": {
+      "Shared": { "$path": "src/shared" },
+      "Remotes": {
+        "$className": "Folder",
+        "Ready": { "$className": "RemoteEvent" },
+        "Fire": { "$className": "RemoteEvent" },
+        "Action": { "$className": "RemoteEvent" },
+        "Board": { "$className": "RemoteEvent" },
+        "State": { "$className": "RemoteEvent" },
+        "Notify": { "$className": "RemoteEvent" }
+      }
+    },
+    "ServerScriptService": {
+      "Server": { "$path": "src/server" }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "Client": { "$path": "src/client" }
+      }
+    }
+  }
+}

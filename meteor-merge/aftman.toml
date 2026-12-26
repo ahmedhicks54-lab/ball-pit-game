@@ -1,0 +1,5 @@
+# Pins the Rojo version for this project.
+# The Rojo VS Code extension reads this file. Keep this version the same as
+# the Rojo plugin version in Roblox Studio (Plugins tab > Rojo shows it).
+[tools]
+rojo = "rojo-rbx/rojo@7.7.1"
