@@ -5,6 +5,7 @@
 ]]
 
 local Prism = require(script.Parent.Prism)
+local Chest = require(script.Parent.Chest)
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Shapes = require(ReplicatedStorage.Shared.Shapes)
 
@@ -24,6 +25,7 @@ type Canvas = {
 	box: Add,
 	ball: (diameter: number, at: Vector3, color: Color3) -> (),
 	disc: (diameter: number, depth: number, at: Vector3, color: Color3) -> (),
+	put: (part: BasePart, at: CFrame) -> (),
 	shape: (kind: number, scale: number, depth: number, at: Vector3, color: Color3, turn: number?) -> (),
 }
 
@@ -101,10 +103,9 @@ local drawings: { [string]: (Canvas) -> () } = {
 		c.disc(0.6, 0.6, v3(0, 0, 0.05), INK)
 	end,
 	chest = function(c)
-		c.box("Part", v3(1.6, 0.85, 1), cf(0, -0.42, 0), MINT)
-		c.box("Part", v3(1.6, 0.5, 1), cf(0, 0.34, 0), MINT:Lerp(CREAM, 0.35))
-		c.box("Part", v3(1.7, 0.16, 1.1), cf(0, 0.05, 0), GOLD)
-		c.box("Part", v3(0.36, 0.42, 0.2), cf(0, 0.02, 0.55), GOLD)
+		for _, piece in Chest.pieces(Chest.GOLD, 0.62) do
+			c.put(piece.part, piece.offset)
+		end
 	end,
 	shard = function(c)
 		c.shape(Shapes.KITE, 0.95, 0.4, v3(0, 0, 0), GOLD)
@@ -154,6 +155,7 @@ function Icons.make(name: string, position: UDim2, size: UDim2, parent: Instance
 		part.Parent = view
 	end
 	drawings[name]({
+		put = put,
 		box = function(class, partSize, at, color)
 			put(Prism.part(class, partSize, color), at)
 		end,

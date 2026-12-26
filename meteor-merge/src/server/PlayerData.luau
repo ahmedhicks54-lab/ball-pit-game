@@ -130,6 +130,7 @@ local function sanitizeBoard(raw: any): any
 	if #balls == 0 then
 		return nil
 	end
+	local event = asInt(raw.event, 0, 0, Rules.DEEP_SHOTS)
 	local rocks = {}
 	for index, rock in raw.rocks do
 		if typeof(rock) ~= "table" or typeof(rock.y) ~= "number" or typeof(rock.k) ~= "number" then
@@ -147,7 +148,7 @@ local function sanitizeBoard(raw: any): any
 			f = asNumber(rock.f, 1, 0.3, 1),
 			c = if typeof(rock.c) == "number" then asInt(rock.c, 1, 1, Sim.ONE_BALL) else nil,
 			p = if rock.p == true then true else nil,
-			u = if rock.u == true then true else nil,
+			u = if rock.u == true and event > 0 then true else nil,
 			t = if typeof(rock.t) == "number" then asInt(rock.t, 1, 1, 10) else nil,
 			m = if typeof(rock.m) == "number" then (if rock.m < 0 then -1 else 1) else nil,
 		})
@@ -172,6 +173,7 @@ local function sanitizeBoard(raw: any): any
 		bomb = asInt(raw.bomb, 0, 0, 2),
 		big = asInt(raw.big, 1, 1, 1e6),
 		deep = asInt(raw.deep, 1, 1, 1e6),
+		event = event,
 		nextId = asInt(raw.nextId, 1e6, 1, 1e9),
 		prize = asInt(raw.prize, 0, 0, Sim.MAX_LEVEL),
 	}

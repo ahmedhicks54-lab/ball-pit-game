@@ -48,9 +48,11 @@ Rules.BIG_FIRST = 9 -- first row with a big block
 Rules.BIG_EVERY = 8 -- and one more every so many rows
 Rules.BIG_HP = 6 -- compared to a normal block
 
--- Now and then the blocks on the board turn into deep stacks of layers.
-Rules.DEEP_FIRST = 13
-Rules.DEEP_EVERY = 11
+-- The 3D event: for a few shots every block turns into a deep stack of layers.
+Rules.DEEP_FIRST = 18 -- the row that starts the first one
+Rules.DEEP_EVERY = 25 -- rows until the next one, plus 0 to DEEP_EXTRA
+Rules.DEEP_EXTRA = 10
+Rules.DEEP_SHOTS = 5 -- how long it lasts
 Rules.DEEP_HP = 1.4
 Rules.DEEP_BALL = 0.3 -- chance that an empty one gets a ball inside
 

@@ -59,6 +59,7 @@ export type Snapshot = {
 	over: boolean,
 	ring: number,
 	bomb: number,
+	event: number, -- shots left in the 3D event
 	drop: number,
 	prize: number,
 	skin: string,

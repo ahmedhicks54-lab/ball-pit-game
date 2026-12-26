@@ -33,7 +33,8 @@ local FIELD_OF_VIEW = 30
 local PITCH, YAW = 4, 5 -- degrees: see the board a little from above and the side
 local DEEP_PITCH, DEEP_YAW = 13, -25 -- the whole box swings round to the other side while it holds deep blocks
 local SWAY = 2.5 -- and keeps moving a little
-local DOTS = 30
+local DOTS = 30 -- to the first block
+local BOUNCE_DOTS = 22 -- and after it bounces off
 local LOST_AFTER = 8 -- seconds to wait for the server before asking again
 
 local Play = {}
@@ -46,11 +47,17 @@ local waited = 0
 local shotsFired = 0
 local dots: { Part } = {}
 local target: BasePart? = nil -- the crosshair
+local landing: BasePart? = nil -- and a small one where the bounce lands
 local backdrop: BasePart? = nil
 local dotsShown = 0
 local lean = 0 -- 0 is straight, 1 is swung round for deep blocks
 local sway = 0
 local swayAt = 0
+-- The colours behind the box: a dark night during the 3D event, so its gold glows
+local SKY_TOP, SKY_LOW = Color3.fromRGB(255, 120, 130), Color3.fromRGB(84, 44, 190)
+local EVENT_TOP, EVENT_LOW = Color3.fromRGB(96, 40, 110), Color3.fromRGB(30, 14, 74)
+local skyGradient: UIGradient? = nil
+local skyLean = 0
 local hint: BillboardGui? = nil
 
 -- Camera -----------------------------------------------------------------------------
@@ -81,6 +88,11 @@ local function frameBoard(view: BoardView.BoardView, dt: number)
 	lean += ((if deep then 1 else 0) - lean) * (1 - math.exp(-dt * 3.5))
 	sway += ((if deep and not aiming then 1 else 0) - sway) * (1 - math.exp(-dt * 3))
 	swayAt += dt * sway -- stands still under your finger
+	view:setGolden(lean)
+	if skyGradient and math.abs(lean - skyLean) > 0.002 then
+		skyLean = lean
+		skyGradient.Color = ColorSequence.new(SKY_TOP:Lerp(EVENT_TOP, lean), SKY_LOW:Lerp(EVENT_LOW, lean))
+	end
 	view:setDepth(Layout.FIELD_Z + (Layout.DEEP_Z - Layout.FIELD_Z) * lean)
 	local yaw = YAW + (DEEP_YAW - YAW) * lean + math.sin(swayAt * 1.1) * SWAY * lean
 	local tilt = CFrame.Angles(math.rad(-PITCH - (DEEP_PITCH - PITCH) * lean), 0, 0)
@@ -132,12 +144,13 @@ local function setBackdrop(view: BoardView.BoardView, on: boolean)
 		paint.BorderSizePixel = 0
 		paint.BackgroundColor3 = Color3.new(1, 1, 1)
 		local gradient = Instance.new("UIGradient")
-		gradient.Color = ColorSequence.new(Color3.fromRGB(255, 120, 130), Color3.fromRGB(84, 44, 190))
+		gradient.Color = ColorSequence.new(SKY_TOP, SKY_LOW)
 		gradient.Rotation = 90
 		gradient.Parent = paint
 		paint.Parent = surface
 		surface.Parent = wall
 		backdrop = wall
+		skyGradient = gradient
 	end
 	if backdrop then
 		backdrop.Parent = if on then view.folder else nil
@@ -204,50 +217,77 @@ local function hideDots()
 	if target then
 		target.Transparency = 1
 	end
+	if landing then
+		landing.Transparency = 1
+	end
 end
+
+local function placeRing(view: BoardView.BoardView, ring: BasePart?, at: Vector3?, wide: number, color: Color3): BasePart?
+	if not at then
+		if ring then
+			ring.Transparency = 1
+		end
+		return ring
+	end
+	local shown = ring
+	if not shown then
+		shown = Prism.cylinder(wide, 0.15, color, Enum.Material.Neon);
+		(shown :: BasePart).Parent = view.folder
+	end
+	local disc = shown :: BasePart
+	disc.Transparency = 0.45
+	disc.CFrame = view.home * CFrame.new(at.X * S, at.Y * S, 0.8 - at.Z * S) * Prism.FACING
+	return disc
+end
+
+local AIM_COLOR, BOUNCE_COLOR = Color3.fromRGB(255, 248, 230), Color3.fromRGB(255, 206, 70)
+local shownFor: Types.Snapshot? = nil
+local shownAim = 0
 
 local function showDots(view: BoardView.BoardView)
 	local snapshot = view.snapshot
 	if not snapshot then
 		return
 	end
-	local path = Sim.preview(snapshot.rocks, aim, math.floor(view.phase), DOTS, 6)
-	for i = 1, DOTS do
+	-- The same aim at the same board looks the same, unless a giant star moves.
+	local moving = false
+	for _, rock in snapshot.rocks do
+		moving = moving or rock.m ~= nil
+	end
+	if dotsShown > 0 and not moving and shownFor == snapshot and shownAim == aim then
+		return
+	end
+	shownFor, shownAim = snapshot, aim
+	local path, bounce = Sim.preview({
+		balls = snapshot.balls,
+		rocks = snapshot.rocks,
+		seed = snapshot.seed,
+		aim = aim,
+		drop = snapshot.drop,
+		bomb = snapshot.bomb > 0,
+		phase = math.floor(view.phase),
+		deep = snapshot.event > 0,
+	}, DOTS, BOUNCE_DOTS, 6)
+	for i = 1, DOTS + BOUNCE_DOTS do
+		local second = i > DOTS
 		local dot = dots[i]
 		if not dot then
-			dot = Instance.new("Part")
-			dot.Shape = Enum.PartType.Ball
-			dot.Anchored = true
-			dot.CanCollide = false
-			dot.CanQuery = false
-			dot.CanTouch = false
-			dot.CastShadow = false
-			dot.Material = Enum.Material.Neon
-			dot.Color = Color3.fromRGB(255, 248, 230)
+			dot = Prism.ball(if second then 0.42 else 0.55, if second then BOUNCE_COLOR else AIM_COLOR, Enum.Material.Neon) :: Part
 			dot.Parent = view.folder
 			dots[i] = dot
 		end
-		local point = path[i]
+		local point = if second then bounce[i - DOTS] else path[i]
 		if point then
-			dot.Size = Vector3.one * 0.55
-			dot.CFrame = view.home * CFrame.new(point.X * S, point.Y * S, 0)
-			dot.Transparency = 0.15
+			dot.CFrame = view.home * CFrame.new(point.X * S, point.Y * S, -point.Z * S)
+			-- The bounce fades out along the way
+			dot.Transparency = if second then 0.1 + 0.6 * (i - DOTS) / BOUNCE_DOTS else 0.15
 		else
 			dot.Transparency = 1
 		end
 	end
-	dotsShown = DOTS
-	local last = path[#path]
-	if last then
-		local ring = target
-		if not ring then
-			ring = Prism.cylinder(2.2, 0.15, Color3.fromRGB(255, 248, 230), Enum.Material.Neon)
-			ring.Parent = view.folder
-			target = ring
-		end
-		(ring :: BasePart).Transparency = 0.45;
-		(ring :: BasePart).CFrame = view.home * CFrame.new(last.X * S, last.Y * S, 1.6) * Prism.FACING
-	end
+	dotsShown = DOTS + BOUNCE_DOTS
+	target = placeRing(view, target, path[#path], 2.2, AIM_COLOR)
+	landing = placeRing(view, landing, bounce[#bounce], 1.3, BOUNCE_COLOR)
 	view:pointLauncher(aim)
 end
 
@@ -408,7 +448,7 @@ local function onOwnBoard()
 			Hud.announce("BOARD CLEARED!")
 		elseif message.deep then
 			Sounds.play("Clear", 1.2)
-			Hud.announce("DEEP BLOCKS!")
+			Hud.announce("3D EVENT!")
 		end
 	end
 	view.onDamage = function(damage: number)

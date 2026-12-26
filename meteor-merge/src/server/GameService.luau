@@ -79,6 +79,7 @@ local function snapshot(session: Session): Types.Snapshot
 		over = board.over,
 		ring = board.ring,
 		bomb = board.bomb,
+		event = board.event,
 		drop = Board.drop(board),
 		prize = board.prize,
 		skin = data.skin,

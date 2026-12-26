@@ -26,7 +26,8 @@ export type Board = {
 	ring: number, -- 1 while a star ring has just appeared
 	bomb: number, -- 1: the next first ball carries a bomb; 2: and it is saving the run
 	big: number, -- the row that brings the next big block
-	deep: number, -- the row that turns the board into deep stacks
+	deep: number, -- the row that starts the next 3D event
+	event: number, -- shots left in the 3D event (0 = not now)
 	nextId: number,
 	prize: number, -- a new biggest ball whose reward is waiting (0 = none)
 }
@@ -157,7 +158,7 @@ end
 -- Everything climbs and one new row slides in.
 local function nextRow(board: Board, random: Random, rich: boolean?)
 	board.row += 1
-	local big = not rich and board.row >= board.big
+	local big = not rich and board.event == 0 and board.row >= board.big
 	rise(board, if big then ROW * 2 else ROW)
 	if board.row % Rules.MARK_EVERY == 0 then
 		table.insert(board.marks, { y = FIRST_Y + ROW / 2, row = board.row })
@@ -214,6 +215,18 @@ local function deepen(board: Board, random: Random): boolean
 		end
 	end
 	return any
+end
+
+-- The event is over: what is left of the stacks turns into normal blocks again.
+local function flatten(board: Board)
+	for _, rock in board.rocks do
+		if rock.u then
+			rock.u = nil
+			rock.max = math.max(1, math.ceil(rock.max / Rules.DEEP_HP))
+			rock.hp = math.clamp(math.ceil(rock.hp / Rules.DEEP_HP), 1, rock.max)
+		end
+	end
+	board.event = 0
 end
 
 function Board.highest(board: Board): number
@@ -295,6 +308,7 @@ function Board.new(random: Random): Board
 		bomb = 0,
 		big = Rules.BIG_FIRST,
 		deep = Rules.DEEP_FIRST,
+		event = 0,
 		nextId = 1,
 		prize = 0,
 	}
@@ -320,12 +334,13 @@ function Board.shot(board: Board, aim: number, phase: number): Sim.Shot
 		drop = Board.drop(board),
 		bomb = board.bomb > 0,
 		phase = phase,
+		deep = board.event > 0,
 	}
 end
 
 export type Outcome = {
 	cleared: boolean, -- perfect clear
-	deep: boolean, -- the blocks just turned into deep stacks
+	deep: boolean, -- the 3D event just started
 	marks: number, -- marker chests that reached the top
 	line: { number }, -- the tube before it merged
 	steps: { number }, -- each merge, see Sim.mergeLine
@@ -360,6 +375,7 @@ function Board.advance(board: Board, v: Sim.Volley, random: Random): Outcome
 	local afterRing = board.ring > 0
 	board.bomb, board.ring = 0, 0
 	if #rocks == 0 then
+		board.event = 0
 		if afterRing then
 			for _ = 1, 3 do
 				nextRow(board, random)
@@ -377,9 +393,15 @@ function Board.advance(board: Board, v: Sim.Volley, random: Random): Outcome
 		for _ = 1, rows do
 			nextRow(board, random)
 		end
-		if board.row >= board.deep and #board.rocks >= 5 then
-			outcome.deep = deepen(board, random)
-			board.deep = board.row + Rules.DEEP_EVERY + random(0, 5)
+		if board.event > 1 then
+			board.event -= 1
+			deepen(board, random)
+		elseif board.event == 1 then
+			flatten(board)
+		elseif board.row >= board.deep and #board.rocks >= 5 and deepen(board, random) then
+			outcome.deep = true
+			board.event = Rules.DEEP_SHOTS
+			board.deep = board.row + Rules.DEEP_EVERY + random(0, Rules.DEEP_EXTRA)
 		end
 	end
 	for i = #board.marks, 1, -1 do
@@ -484,6 +506,9 @@ function Board.use(board: Board, id: string, random: Random)
 	elseif id == "lift" then
 		for _ = 1, Rules.LIFT_ROWS do
 			nextRow(board, random, true)
+		end
+		if board.event > 0 then
+			deepen(board, random)
 		end
 	elseif id == "sort" then
 		local topBefore = board.top

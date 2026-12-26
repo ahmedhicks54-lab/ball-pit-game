@@ -69,7 +69,16 @@ for index, rotation in { 90, 270, 0, 180 } do
 	})
 	Ui.make("UIGradient", { Rotation = rotation, Transparency = NumberSequence.new(0.25, 1), Parent = edge })
 end
-local danger = false
+local danger, event = false, false
+local RED, GOLDEN = Color3.fromRGB(255, 40, 60), Color3.fromRGB(255, 190, 40)
+
+-- Red when blocks get close to the top, golden during the 3D event
+local function showGlow()
+	glow.Visible = (danger or event) and not Hud.walking
+	for _, edge in glow:GetChildren() do
+		(edge :: Frame).BackgroundColor3 = if danger then RED else GOLDEN
+	end
+end
 
 -- A shelf below the board. It hides your character and the plaza floor.
 local shelf = Ui.frame({ Name = "Shelf", BackgroundColor3 = Color3.fromRGB(92, 48, 176), ZIndex = 0, Parent = gui })
@@ -308,7 +317,7 @@ function Hud.setWalking(on: boolean)
 	Hud.walking = on
 	canvas.Visible = not on
 	shelf.Visible = not on
-	glow.Visible = danger and not on
+	showGlow()
 	playButton.root.Visible = on
 	if on then
 		Windows.close()
@@ -338,6 +347,8 @@ end
 
 -- Refresh ------------------------------------------------------------------------------------------------------------
 
+local eventLabel = Ui.label({ Name = "Event", AnchorPoint = MIDDLE, Position = at(4.8, -0.95), Size = size(9, 0.9), TextColor3 = Color3.fromRGB(255, 216, 90), Text = "", ZIndex = 6, Parent = canvas }, 26)
+
 local liftBlocked = false
 local bombReady = false
 
@@ -351,7 +362,9 @@ function Hud.setBoard(board: Types.Snapshot)
 		top = math.max(top, rock.y)
 	end
 	danger = top >= Sim.DANGER_Y - 0.1
-	glow.Visible = danger and not Hud.walking
+	event = board.event > 0
+	eventLabel.Text = if event then `3D EVENT: {board.event} {if board.event == 1 then "SHOT" else "SHOTS"} LEFT` else ""
+	showGlow()
 	liftBlocked = top + Sim.ROW * Rules.LIFT_ROWS >= Sim.DEAD_Y
 	bombReady = board.bomb > 0
 	Hud.refresh()

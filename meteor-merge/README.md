@@ -1,4 +1,4 @@
-# Meteor Merge (working title), version 4
+# Meteor Merge (working title), version 5
 
 An endless drop, bounce and merge game for Roblox. Aim, let go, and a few
 numbered balls bounce through tough numbered blocks. They roll home through the
@@ -7,7 +7,7 @@ shot. The run lasts until they reach the top and you don't save it.
 
 ## Open and test it
 
-1. Open `MeteorMerge-v4.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
+1. Open `MeteorMerge-v5.rbxlx` with Roblox Studio (double-click it, or File > Open from File).
 2. Press **Play** (F5). Drag on the board to aim, let go to fire.
 3. For the phone layout: **Test > Device**, pick a phone, turn it upright.
 4. For two players: **Test > Clients and Servers**, 2 players, Start. Then
@@ -31,15 +31,19 @@ fresh each time.
 
 - You start with three balls: 2, 4 and 8. There are no stats or upgrades to buy.
   Your balls get stronger only by merging.
-- **Aim matters.** Rows have gaps, walls are slippery instead of bouncy, and balls pass
+- **Aim matters.** White dots show the way to the first block, golden dots how the
+  first ball bounces off it. Rows have gaps, walls are slippery instead of bouncy, and balls pass
   through each other until they are in the tube.
 - **Damage is your score.** A ball takes its number off a block with every hit.
 - **Blocks** come in many shapes. Some hide a ball chest, a star shard or a power-up.
   Every 8 rows or so a big one comes: a giant star that never stops sliding, a capsule that shrinks,
   a boulder, or a wall of slabs.
 - **Missile block**: all one colour. It flies off after 2 shots, so break it first.
-- **Deep Blocks**: now and then the blocks turn into long 3D stacks for a few
-  rows, and the whole box swings round to show how deep they are.
+- **3D event**: about every 25 to 35 rows, for 5 shots. The blocks turn into deep
+  stacks, the box swings round and glows golden, and balls also fly to the back,
+  where they land on the blocks behind.
+- **Chest colours**: green has 2 balls, blue has 3, purple has a power-up. The
+  golden one is the star vault.
 - **Clear the board**: a ring of tough stars appears at the bottom and pays extra. It
   climbs with new rows under it.
 - **Star shards**: 5 of them open the vault, with balls, a power-up and sometimes a ball skin.
